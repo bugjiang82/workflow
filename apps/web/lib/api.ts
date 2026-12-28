@@ -1,6 +1,6 @@
 import useSWR, { mutate } from 'swr';
 import type {
-  AdminUserDto, ApiErrorBody, ArtifactDto, BridgeDeviceDto, CurrentUser, EngineDto, ModelConfigDto, PublicUser, RunDto, TaskDetail, TaskSummary, ThumbWidth, WorkflowStage,
+  AdminUserDto, ApiErrorBody, ArtifactDto, BridgeDeviceDto, CurrentUser, EngineDto, ModelConfigDto, PublicUser, RunDto, ServerModelDto, TaskDetail, TaskSummary, ThumbWidth, WorkflowStage,
 } from '@archflow/shared-types';
 
 export class ApiError extends Error {
@@ -44,7 +44,7 @@ export const useTask = (id: string) => useSWR<{ task: TaskDetail }>(`/api/tasks/
 export const useRuns = (taskId: string) => useSWR<{ runs: RunDto[] }>(`/api/tasks/${taskId}/runs`, fetcher, retry);
 export const useArtifacts = (taskId: string | null) =>
   useSWR<{ artifacts: ArtifactDto[] }>(taskId && `/api/tasks/${taskId}/artifacts`, fetcher, retry);
-export const useEngines = () => useSWR<{ engines: EngineDto[] }>('/api/engines', fetcher, retry).data?.engines ?? [];
+export const useEngines = () => useSWR<{ engines: EngineDto[]; models: ServerModelDto[] }>('/api/engines', fetcher, retry).data;
 export const useUsers = (on: boolean) => useSWR<{ users: PublicUser[] }>(on ? '/api/users' : null, fetcher, retry).data?.users ?? [];
 export const useBridge = () =>
   useSWR<{ devices: BridgeDeviceDto[] }>('/api/bridge/devices', fetcher, { ...retry, refreshInterval: 15_000 }).data?.devices ?? [];

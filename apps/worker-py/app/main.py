@@ -1,4 +1,4 @@
-"""ArchFlow 计算服务。
+"""六维工作流平台计算服务。
 
 M1 只提供健康检查。后续里程碑在此接入：
   M2  ezdxf 解析与平面布局、复用 CAD2SU 的 auto-manifest / audit-2d / verify
@@ -7,7 +7,7 @@ M1 只提供健康检查。后续里程碑在此接入：
 
 from fastapi import FastAPI
 
-app = FastAPI(title="ArchFlow Worker", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="六维工作流平台计算服务", docs_url=None, redoc_url=None, openapi_url=None)
 
 
 @app.get("/health")

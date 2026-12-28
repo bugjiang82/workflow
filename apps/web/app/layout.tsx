@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import { Toaster } from '@/components/toast';
 
 export const metadata: Metadata = {
-  title: { default: 'ArchFlow Studio', template: '%s | ArchFlow Studio' },
+  title: { default: '六维工作流平台', template: '%s | 六维工作流平台' },
   description: '设计团队 AI 工作流平台',
 };
 

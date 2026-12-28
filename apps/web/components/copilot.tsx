@@ -37,6 +37,7 @@ function RunEntry({ run, liveEvents }: { run: RunDto; liveEvents: EngineEvent[] 
         {active && <div aria-hidden className="mt-2.5 h-[3px] overflow-hidden rounded-full bg-sunken"><div className="h-full w-1/3 animate-slide rounded-full bg-brand" /></div>}
         {events.length > 0 && <ul className="mt-2.5 space-y-1 text-[13px]">{events.map((e, i) => <EventLine key={i} event={e} />)}</ul>}
         {run.errorMessage && <p className="mt-2 text-[13px] text-danger">{run.errorMessage}</p>}
+        {typeof run.outputSummary?.text === 'string' && <p className="mt-2.5 border-t border-line pt-2.5 break-words whitespace-pre-wrap text-ink">{run.outputSummary.text}</p>}
         {run.outputSummary?.simulated === true && <p className="mt-2.5 border-t border-line pt-2.5 text-[13px] text-muted">模拟执行，没有调用模型</p>}
       </div>
     </li>
@@ -57,12 +58,12 @@ export function Copilot() {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
   }, [runs.length, feed.length]);
 
-  const ready = !!text.trim() && !!choice.engineId && !busy;
+  const ready = !!text.trim() && !choice.problem && !busy;
   const send = async () => {
     if (!ready) return;
     setBusy(true);
     try {
-      await api(`/api/tasks/${task.id}/stages/${stage.key}/runs`, { method: 'POST', body: { engineId: choice.engineId, prompt: text, source: 'copilot' } });
+      await api(`/api/tasks/${task.id}/stages/${stage.key}/runs`, { method: 'POST', body: { ...choice.body, prompt: text, source: 'copilot' } });
       setText('');
       refreshTask(task.id);
     } catch (e) {
@@ -87,16 +88,18 @@ export function Copilot() {
       <div className="shrink-0 border-t border-line p-3">
         {!live && <p className="mb-2 flex items-center gap-1.5 text-[13px] text-muted"><LoaderCircle size={13} className="animate-spin" />正在连接实时更新</p>}
         {task.can.edit ? (
+          <>
+          <div className="mb-2.5"><p className="mb-1.5 text-[13px] font-medium text-ink">在哪里执行</p><EngineSelect {...choice} size="sm" /></div>
           <div className="rounded-md border border-edge bg-surface p-2 transition-shadow focus-within:border-brand focus-within:shadow-[0_0_0_3px_rgb(11_92_107/0.16)]">
             <textarea value={text} rows={3} maxLength={8000} aria-label="修改要求" placeholder={`对「${stage.name}」提出修改要求`}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } }}
               className="block w-full resize-none bg-transparent px-1.5 pt-1 text-ink outline-none placeholder:text-faint" />
-            <div className="mt-1.5 flex items-center justify-between gap-2">
-              <div className="w-40"><EngineSelect {...choice} size="sm" /></div>
+            <div className="mt-1.5 flex justify-end">
               <Button size="icon" variant="primary" aria-label="发送" title="发送（Ctrl + Enter）" disabled={!ready} onClick={send}>{busy ? <LoaderCircle size={16} className="animate-spin" /> : <ArrowUp size={17} />}</Button>
             </div>
           </div>
+          </>
         ) : (
           <p className="rounded-sm bg-canvas p-3 text-[13px] text-muted">只读任务不能下达修改要求，复刻为自己的任务后可以使用。</p>
         )}

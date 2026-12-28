@@ -1,10 +1,12 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
+import { knownEfforts } from '@archflow/shared-types';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/lib/db.ts';
 import { open, seal } from '../src/lib/secret-box.ts';
 import { addressProblem, normalizeBaseUrl } from '../src/modules/models/endpoint.ts';
+import { executeRun } from '../src/modules/runs/queue.ts';
 import { setup, type Client } from './helpers.ts';
 
 const KEY = 'sk-super-secret-value-123456';
@@ -26,7 +28,7 @@ const create = (body: object = {}, headers: Record<string, string> = HTTPS) =>
 describe('模型配置权限', () => {
   it('非管理员 403，未登录 401', async () => {
     const id = (await create()).json().model.id;
-    for (const [method, url] of [['GET', ''], ['POST', ''], ['PUT', `/${id}`], ['PATCH', `/${id}`], ['DELETE', `/${id}`], ['POST', `/${id}/test`]] as const) {
+    for (const [method, url] of [['GET', ''], ['POST', ''], ['PUT', `/${id}`], ['PATCH', `/${id}`], ['DELETE', `/${id}`], ['POST', `/${id}/test`], ['POST', '/available']] as const) {
       expect((await zhang.req(method, `/api/admin/models${url}`, method === 'GET' ? undefined : {}, HTTPS)).statusCode, method + url).toBe(403);
       expect((await ctx.app.inject({ method, url: `/api/admin/models${url}` })).statusCode).toBe(401);
     }
@@ -100,7 +102,31 @@ describe('地址规则', () => {
 
   it('去掉误贴的接口路径', () => {
     expect(normalizeBaseUrl('https://api.x.com/v1/chat/completions/')).toBe('https://api.x.com/v1');
+    expect(normalizeBaseUrl('https://api.openai.com/v1/responses')).toBe('https://api.openai.com/v1');
+    expect(normalizeBaseUrl('https://api.openai.com/v1/models')).toBe('https://api.openai.com/v1');
     expect(normalizeBaseUrl('http://192.168.0.5:11434/v1/')).toBe('http://192.168.0.5:11434/v1');
+  });
+});
+
+describe('思考级别', () => {
+  it('保存、修改与清除；不认识的取值被拒绝', async () => {
+    const created = (await create({ reasoningEffort: 'high' })).json().model;
+    expect(created.reasoningEffort).toBe('high');
+    const put = async (b: object) => (await admin.req('PUT', `/api/admin/models/${created.id}`, { ...cloud, ...b }, HTTPS)).json().model.reasoningEffort;
+    expect(await put({ reasoningEffort: 'max' })).toBe('max');
+    expect(await put({ reasoningEffort: null })).toBe(null);
+    expect((await create({ name: 'x', reasoningEffort: 'ultra' })).statusCode).toBe(400);
+    expect((await create({ name: 'y' })).json().model.reasoningEffort).toBe(null);
+  });
+
+  it('按型号查支持的级别，带日期的快照与本体一致，不认识的返回空', () => {
+    expect(knownEfforts('openai', 'gpt-6.2-sol')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    expect(knownEfforts('openai', 'gpt-5.5-2026-04-23')).toEqual(knownEfforts('openai', 'gpt-5.5'));
+    expect(knownEfforts('openai', 'gpt-5.5')).toContain('none');
+    expect(knownEfforts('anthropic', 'claude-opus-4-5-20251101')).toEqual(['low', 'medium', 'high']);
+    expect(knownEfforts('anthropic', 'claude-opus-5-6')).toContain('max');
+    expect(knownEfforts('gemini', 'models/gemini-3-pro-preview')).toEqual(['low', 'high']);
+    for (const id of ['gpt-99', 'qwen3:32b', 'gpt-5.5-pro', '']) expect(knownEfforts('openai', id), id).toBe(null);
   });
 });
 
@@ -169,5 +195,152 @@ describe.skipIf(!lan)('连接测试（真实 HTTP）', () => {
   it('服务未启动时给出可操作的说明', async () => {
     const r = await test(await make({ baseUrl: `http://${lan}:1` }));
     expect(r.result.message).toContain('连接被拒绝');
+  });
+
+  it('思考级别按各家的参数名发送，没选就不发', async () => {
+    reply = json(200, { choices: [{ message: { content: 'OK' } }] });
+    await test(await make({ name: 'a', reasoningEffort: 'xhigh' }));
+    expect(JSON.parse(seen.at(-1)!.body).reasoning_effort).toBe('xhigh');
+    await test(await make({ name: 'a2' }));
+    expect(JSON.parse(seen.at(-1)!.body)).not.toHaveProperty('reasoning_effort');
+
+    reply = json(200, { content: [] });
+    await test(await make({ name: 'b', protocol: 'anthropic', reasoningEffort: 'low' }));
+    expect(JSON.parse(seen.at(-1)!.body).output_config).toEqual({ effort: 'low' });
+
+    reply = json(200, { candidates: [{ content: { parts: [] } }] });
+    await test(await make({ name: 'c', protocol: 'gemini', reasoningEffort: 'high' }));
+    expect(JSON.parse(seen.at(-1)!.body).generationConfig).toEqual({ thinkingConfig: { thinkingLevel: 'high' } });
+  });
+
+  it('报错说明指出是地址、模型还是思考级别的问题', async () => {
+    const id = await make({ baseUrl: `${base}/v1`, reasoningEffort: 'max' });
+    const message = async (status: number, error: object) => ((reply = json(status, { error })), (await test(id)).result.message);
+    expect(await message(404, { message: 'Invalid URL (POST /v1/responses/chat/completions)' })).toContain('接口地址不正确');
+    expect(await message(404, { code: 'model_not_found', message: `no access ${KEY}` })).toBe('模型名称不正确，或密钥没有使用这个模型的权限');
+    expect(await message(400, { param: 'reasoning_effort' })).toContain('不支持所选的思考级别');
+    expect(await message(404, {})).toContain('接口地址或模型名称不正确');
+  });
+
+  describe('获取模型列表', () => {
+    const list = (body: object = {}, headers: Record<string, string> = HTTPS) =>
+      admin.req('POST', '/api/admin/models/available', { location: 'cloud', protocol: 'openai', baseUrl: `${base}/v1`, apiKey: KEY, ...body }, headers);
+
+    it('OpenAI：新的在前，去掉不能对话的，并给出思考级别', async () => {
+      const rows = ['gpt-5.5', 'text-embedding-3-small', 'gpt-image-1', 'whisper-1', 'gpt-5.5-pro', 'gpt-4o-transcribe', 'sora-2', 'omni-moderation-latest', 'gpt-6.2-sol', 'qwen-new'];
+      reply = json(200, { object: 'list', data: rows.map((id, created) => ({ id, created: created + 1, object: 'model' })) });
+      const r = await list({ baseUrl: `${base}/v1/responses` });
+      expect(seen.at(-1)).toMatchObject({ url: '/v1/models', body: '', headers: { authorization: `Bearer ${KEY}` } });
+      expect(r.json().models).toEqual([
+        { id: 'qwen-new', name: null, efforts: null },
+        { id: 'gpt-6.2-sol', name: null, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+        { id: 'gpt-5.5', name: null, efforts: ['none', 'low', 'medium', 'high', 'xhigh'] },
+      ]);
+      expect(r.body).not.toContain(KEY);
+      expect(await db.modelConfig.count()).toBe(0);
+    });
+
+    it('Claude、DeepSeek 以接口返回的级别为准；Gemini 只留能生成内容的', async () => {
+      const yes = { supported: true }, no = { supported: false };
+      reply = json(200, { data: [{ id: 'claude-new', display_name: 'Claude New', capabilities: { effort: { supported: true, low: yes, medium: yes, high: yes, max: no, xhigh: null } } }, { id: 'claude-old', capabilities: { effort: { supported: false, low: no } } }] });
+      expect((await list({ protocol: 'anthropic', baseUrl: base })).json().models).toEqual([
+        { id: 'claude-new', name: 'Claude New', efforts: ['low', 'medium', 'high'] }, { id: 'claude-old', name: null, efforts: [] },
+      ]);
+      expect(seen.at(-1)).toMatchObject({ url: '/v1/models?limit=1000', headers: { 'x-api-key': KEY } });
+
+      reply = json(200, { data: [{ id: 'deepseek-x', name: 'X', effort: { supported_levels: ['low', 'high', 'max'] } }] });
+      expect((await list()).json().models[0].efforts).toEqual(['low', 'high', 'max']);
+
+      reply = json(200, { models: [{ name: 'models/gemini-4-carbon', displayName: 'Carbon', supportedGenerationMethods: ['generateContent'] }, { name: 'models/aqa', supportedGenerationMethods: ['generateAnswer'] }] });
+      expect((await list({ protocol: 'gemini', baseUrl: base })).json().models).toEqual([{ id: 'gemini-4-carbon', name: 'Carbon', efforts: ['low', 'medium', 'high'] }]);
+      expect(seen.at(-1)).toMatchObject({ url: '/v1beta/models?pageSize=1000', headers: { 'x-goog-api-key': KEY } });
+    });
+
+    it('编辑时可用已保存的密钥，但不会发往别的服务器', async () => {
+      reply = json(200, { data: [{ id: 'm1' }] });
+      const id = await make({ baseUrl: `${base}/v1` });
+      expect((await list({ apiKey: undefined, id })).json().models).toHaveLength(1);
+      expect(seen.at(-1)!.headers.authorization).toBe(`Bearer ${KEY}`);
+      seen = [];
+      await db.modelConfig.update({ where: { id }, data: { baseUrl: 'https://8.8.8.8/v1' } });
+      expect((await list({ apiKey: undefined, id })).statusCode).toBe(400);
+      expect(seen).toHaveLength(0);
+    });
+
+    it('未加密时拒收密钥；上游报错不回显密钥；没有列表时提示手动填写', async () => {
+      expect((await list({}, { host: '192.168.0.200' })).statusCode).toBe(426);
+      expect(seen).toHaveLength(0);
+      reply = json(401, { error: { message: `Incorrect API key provided: ${KEY}` } });
+      const r = await list();
+      expect(r.statusCode).toBe(400);
+      expect(r.json().message).toContain('密钥无效');
+      expect(r.body).not.toContain(KEY);
+      reply = json(404, {});
+      expect((await list()).json().message).toContain('手动填写');
+    });
+  });
+
+  describe('用所选模型在服务器上执行', () => {
+    const start = (taskId: string, body: object, stage = 'brief') => zhang.req('POST', `/api/tasks/${taskId}/stages/${stage}/runs`, body);
+
+    it('把项目资料和要求发给模型，文字结果存为版本，并带入下一版', async () => {
+      const id = await make({ name: '云端甲', baseUrl: `${base}/v1`, reasoningEffort: 'low' });
+      const t = await zhang.createTask({ title: '滨江样板间' });
+      await zhang.upload(t.id, '任务书.txt', '层高 2.9 米');
+      await zhang.upload(t.id, '红线图.dxf');
+      reply = json(200, { choices: [{ message: { content: ' 摘要第一版 ' } }] });
+      const first = await start(t.id, { engineId: 'dsh-gemini', modelId: id, prompt: '提炼摘要' });
+      expect(first.statusCode).toBe(201);
+      expect(await zhang.waitRun(t.id, first.json().run.id)).toMatchObject({ status: 'succeeded', outputSummary: { text: '摘要第一版', model: '云端甲' } });
+      const sent = JSON.parse(seen.at(-1)!.body);
+      expect(sent.reasoning_effort).toBe('low');
+      for (const part of ['滨江样板间', '层高 2.9 米', '红线图.dxf', '提炼摘要']) expect(sent.messages[0].content).toContain(part);
+
+      const next = await start(t.id, { engineId: 'dsh-gemini', modelId: id, prompt: '布局建议' }, 'cad_layout');
+      await zhang.waitRun(t.id, next.json().run.id);
+      expect(JSON.parse(seen.at(-1)!.body).messages[0].content).toContain('摘要第一版');
+    });
+
+    it('模型报错时版本记为失败，不含密钥', async () => {
+      const id = await make({ baseUrl: `${base}/v1` });
+      const t = await zhang.createTask();
+      reply = json(401, { error: { message: `Incorrect API key provided: ${KEY}` } });
+      const run = await zhang.waitRun(t.id, (await start(t.id, { engineId: 'dsh-gemini', modelId: id })).json().run.id);
+      expect(run).toMatchObject({ status: 'failed', errorMessage: expect.stringContaining('密钥无效') });
+      expect(JSON.stringify(run)).not.toContain(KEY);
+    });
+
+    it('涉密项目用不了云端模型，也不能借本地引擎绕过；内网模型可用', async () => {
+      const cloudId = await make({ name: '云', baseUrl: `${base}/v1` });
+      const localId = await make({ name: '内网', location: 'local', baseUrl: `${base}/v1` });
+      const t = await zhang.createTask({ securityLevel: 'internal_only' });
+      expect((await start(t.id, { engineId: 'dsh-gemini', modelId: cloudId })).statusCode).toBe(403);
+      expect((await start(t.id, { engineId: 'dsh-local', modelId: cloudId })).statusCode).toBe(403);
+      reply = json(200, { choices: [{ message: { content: '好' } }] });
+      const ok = await start(t.id, { engineId: 'dsh-local', modelId: localId });
+      expect((await zhang.waitRun(t.id, ok.json().run.id)).status).toBe('succeeded');
+      expect(seen).toHaveLength(1);
+
+      // 排队期间模型被改成云端，执行前仍会拦截
+      const run = await db.taskRun.create({ data: { taskId: t.id, stage: 'brief', version: 9, triggeredById: zhang.id, engineId: 'dsh-local', inputParams: { modelId: cloudId } } });
+      await executeRun(run.id);
+      expect((await zhang.waitRun(t.id, run.id)).status).toBe('failed');
+      expect(seen).toHaveLength(1);
+    });
+
+    it('停用的模型和自己的电脑暂不能执行；设计师只看到模型名称和位置', async () => {
+      const id = await make({ name: '甲', baseUrl: `${base}/v1` });
+      const t = await zhang.createTask();
+      expect((await start(t.id, { engineId: 'codex' })).statusCode).toBe(409);
+      expect((await start(t.id, { engineId: 'claude-code', modelId: id })).statusCode).toBe(409);
+      expect((await start(t.id, { engineId: 'coze', modelId: id })).statusCode).toBe(400);
+      const list = await zhang.get('/api/engines');
+      expect(list.json().models).toEqual([{ id, name: '甲', location: 'cloud' }]);
+      expect(list.json().engines.find((e: { key: string }) => e.key === 'codex').kind).toBe('desktop');
+      await admin.req('PATCH', `/api/admin/models/${id}`, { isEnabled: false });
+      expect((await start(t.id, { engineId: 'dsh-gemini', modelId: id })).statusCode).toBe(409);
+      expect((await zhang.get('/api/engines')).json().models).toEqual([]);
+      expect(await db.taskRun.count({ where: { taskId: t.id } })).toBe(0);
+    });
   });
 });

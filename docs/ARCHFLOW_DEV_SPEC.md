@@ -1,7 +1,7 @@
-# ArchFlow Studio — 设计团队 AI 工作流平台开发规格说明书（Dev Spec）
+# 六维工作流平台 — 设计团队 AI 工作流平台开发规格说明书（Dev Spec）
 
 > **致接手开发的 AI Coding Agent（Codex / Claude Code / Cursor / Antigravity 等）**：  
-> 本文档是 **ArchFlow Studio（建筑/空间设计团队 AI 工作流平台）** 的完整产品与技术开发规格说明书。  
+> 本文档是 **六维工作流平台（建筑/空间设计团队 AI 工作流平台）** 的完整产品与技术开发规格说明书。  
 > 请严格按照本文档定义的**架构边界、权限铁律、接口契约与分阶段里程碑**进行编码实现。在开始写代码前，请先阅读完第 1~9 节，并严格按第 10 节的里程碑顺序推进与自测验收。
 
 ---
@@ -63,7 +63,7 @@ flowchart TB
     end
 
     subgraph UserPC["设计师本机 Windows 电脑"]
-        Bridge["ArchFlow Local Bridge<br/>轻量桌面托盘小助手 (WSS 长连接)"]
+        Bridge["六维工作流平台本机小助手<br/>轻量桌面托盘小助手 (WSS 长连接)"]
         SU["本机 SketchUp 2022+<br/>(复用 cad2su_bridge.rbz + 视口导图)"]
         CAD["本机 AutoCAD + 天正 (可选)<br/>(自动转T3 / 回写布局图块)"]
     end
@@ -476,7 +476,7 @@ SITE_MEDIA_MODE=mock   # 开发期设 mock，正式对接改为 real
 
 ## 8. 本机桌面桥接小助手（Local Bridge）协议规范
 
-设计师在自己 Windows 电脑安装轻量级 **ArchFlow Local Bridge**（托盘程序），登录自己的平台账号后，与 Ubuntu 后端建立加密 WebSocket 长连接（`wss://<server>/ws/bridge?token=<jwt>`）。
+设计师在自己 Windows 电脑安装轻量级 **六维工作流平台本机小助手**（托盘程序），登录自己的平台账号后，与 Ubuntu 后端建立加密 WebSocket 长连接（`wss://<server>/ws/bridge?token=<jwt>`）。
 
 ### 8.1 WebSocket 双向指令协议
 

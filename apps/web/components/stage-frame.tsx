@@ -7,7 +7,7 @@ import { api, refreshTask, useRuns } from '@/lib/api';
 import { STATUS_LABEL, isActive, timeAgo } from '@/lib/format';
 import { EngineSelect, useEngineChoice, type EngineChoice } from './engine-select';
 import { toast } from './toast';
-import { ActionButton, Button, Field, Select, Tag, cx } from './ui';
+import { ActionButton, Button, Select, Tag, cx } from './ui';
 import { useWorkbench } from './workbench';
 
 export type Params = Record<string, string | number | boolean>;
@@ -54,7 +54,7 @@ export function useStage(stage: WorkflowStage, defaults: Params): StageState {
     setPrompt: setEditedPrompt,
     selectVersion: (id) => (setPickedId(id), reset()),
     run: async () => {
-      const r = await api<{ run: RunDto }>(`/api/tasks/${task.id}/stages/${stage}/runs`, { method: 'POST', body: { engineId: engine.engineId, prompt, params } });
+      const r = await api<{ run: RunDto }>(`/api/tasks/${task.id}/stages/${stage}/runs`, { method: 'POST', body: { ...engine.body, prompt, params } });
       await refreshTask(task.id);
       setPickedId(r.run.id);
       reset();
@@ -91,7 +91,14 @@ export function StageFrame({ state, runLabel, inspector, children }: { state: St
           <Button size="sm" variant="primary" className="lg:hidden" onClick={() => panel.show('params')}><SlidersHorizontal size={14} />参数与运行</Button>
         </div>
       </div>
-      <div className="space-y-8">{children}</div>
+      <div className="space-y-8">
+        {typeof selected?.outputSummary?.text === 'string' && (
+          <Panel title={`v${selected.version} 的文字结果`} aside={typeof selected.outputSummary.model === 'string' && <span className="text-[13px] text-muted">由 {selected.outputSummary.model} 生成，使用前请核对</span>}>
+            <p className="max-h-[32rem] overflow-y-auto rounded-lg bg-surface p-5 leading-relaxed break-words whitespace-pre-wrap text-ink shadow-card">{selected.outputSummary.text}</p>
+          </Panel>
+        )}
+        {children}
+      </div>
       {panel.slot && createPortal(
         <>
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
@@ -100,8 +107,8 @@ export function StageFrame({ state, runLabel, inspector, children }: { state: St
           </div>
           {!readOnly && (
             <div className="shrink-0 space-y-3 border-t border-line p-4">
-              <Field label="执行引擎">{(id) => <EngineSelect id={id} {...state.engine} />}</Field>
-              <ActionButton variant="primary" className="h-10 w-full" disabled={!state.engine.engineId} icon={<Play size={14} fill="currentColor" />} action={state.run}>{runLabel}</ActionButton>
+              <div><p className="mb-1.5 text-[13px] font-medium text-ink">在哪里执行</p><EngineSelect {...state.engine} /></div>
+              <ActionButton variant="primary" className="h-10 w-full" disabled={!!state.engine.problem} icon={<Play size={14} fill="currentColor" />} action={state.run}>{runLabel}</ActionButton>
             </div>
           )}
         </>,

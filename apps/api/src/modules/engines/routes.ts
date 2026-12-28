@@ -1,20 +1,24 @@
 import type { FastifyInstance } from 'fastify';
-import type { EngineDto } from '@archflow/shared-types';
+import type { EngineDto, ServerModelDto } from '@archflow/shared-types';
 import { db } from '../../lib/db.ts';
 import { authenticate } from '../auth/session.ts';
-import { isCloudEngine } from './router.ts';
+import { engineKind, isCloudEngine } from './router.ts';
 
 export async function engineRoutes(app: FastifyInstance) {
-  /** 不返回 configJson，其中可能含密钥 */
+  /** 不返回 configJson，其中可能含密钥。模型只给名称和位置，地址等细节仅管理员可见 */
   app.get('/api/engines', { preHandler: authenticate }, async () => {
-    const rows = await db.engineConfig.findMany({ orderBy: { key: 'asc' } });
+    const [rows, models] = await Promise.all([
+      db.engineConfig.findMany({ orderBy: { key: 'asc' } }),
+      db.modelConfig.findMany({ where: { isEnabled: true }, orderBy: { createdAt: 'asc' }, select: { id: true, name: true, location: true } }),
+    ]);
     const engines: EngineDto[] = rows.map((e) => ({
       key: e.key,
       displayName: e.displayName,
       category: e.category as EngineDto['category'],
       isCloud: isCloudEngine(e.key),
       isEnabled: e.isEnabled,
+      kind: engineKind(e.key),
     }));
-    return { engines };
+    return { engines, models: models satisfies ServerModelDto[] };
   });
 }

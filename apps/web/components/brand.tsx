@@ -7,5 +7,5 @@ export const BrandMark = ({ className }: { className?: string }) => (
   </svg>
 );
 export const Brand = () => (
-  <span className="flex items-center gap-2.5 text-[17px] font-semibold tracking-[-0.01em] text-ink"><BrandMark />ArchFlow</span>
+  <span className="flex items-center gap-2.5 text-[17px] font-semibold tracking-[-0.01em] text-ink"><BrandMark />六维工作流平台</span>
 );

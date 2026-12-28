@@ -15,6 +15,8 @@ const idParam = z.object({ id: z.string().max(64) });
 const stage = z.enum(WORKFLOW_STAGES);
 const createBody = z.strictObject({
   engineId: z.string().max(40),
+  /** 在服务器上执行时，用户从「模型配置」里选的模型 */
+  modelId: z.string().max(64).optional(),
   prompt: z.string().trim().max(8000).default(''),
   params: z.record(z.string().max(60), z.unknown()).default({}),
   source: z.enum(['page', 'copilot']).default('page'),
@@ -45,7 +47,7 @@ export async function runRoutes(app: FastifyInstance) {
       // 锁住任务行：版本号连续，且涉密等级在判断与写入之间不会变化
       await tx.$queryRaw`SELECT id FROM "Task" WHERE id = ${taskId} FOR UPDATE`;
       const { task } = await requireTask(req.user, taskId, 'edit', tx);
-      await assertEngineUsable(task.securityLevel, body.engineId, st, tx);
+      await assertEngineUsable(task.securityLevel, body.engineId, st, tx, body.modelId);
       const last = await tx.taskRun.aggregate({ where: { taskId, stage: st }, _max: { version: true } });
       const advance = WORKFLOW_STAGES.indexOf(st) > WORKFLOW_STAGES.indexOf(task.currentStage);
       await tx.task.update({ where: { id: taskId }, data: { currentStage: advance ? st : task.currentStage } });
@@ -56,7 +58,7 @@ export async function runRoutes(app: FastifyInstance) {
           version: (last._max.version ?? 0) + 1,
           triggeredById: req.user.id,
           engineId: body.engineId,
-          inputParams: { ...body.params, prompt: body.prompt, source: body.source } as Prisma.InputJsonValue,
+          inputParams: { ...body.params, prompt: body.prompt, source: body.source, modelId: body.modelId ?? null } as Prisma.InputJsonValue,
         },
         include: { triggeredBy: true },
       });

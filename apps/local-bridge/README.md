@@ -1,4 +1,4 @@
-# ArchFlow Local Bridge（本机小助手）
+# 六维工作流平台本机小助手（Local Bridge）
 
 装在设计师 Windows 电脑上的托盘程序，把服务器的建模/制图指令转给本机 SketchUp 与 AutoCAD。
 

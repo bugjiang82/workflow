@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { MODEL_LOCATIONS, MODEL_PROTOCOLS, type ModelConfigDto } from '@archflow/shared-types';
+import { MODEL_LOCATIONS, MODEL_PROTOCOLS, REASONING_EFFORTS, type ModelConfigDto, type ReasoningEffort } from '@archflow/shared-types';
 import { env } from '../../env.ts';
 import type { ModelConfig } from '../../generated/prisma/client.ts';
 import { db } from '../../lib/db.ts';
@@ -8,8 +8,8 @@ import { HttpError, badRequest, conflict, notFound } from '../../lib/errors.ts';
 import { newId } from '../../lib/id.ts';
 import { seal } from '../../lib/secret-box.ts';
 import { authenticate, requireAdmin } from '../auth/session.ts';
-import { testModel } from './client.ts';
-import { assertEndpoint, normalizeBaseUrl } from './endpoint.ts';
+import { listModels, openKey, testModel } from './client.ts';
+import { EndpointError, assertEndpoint, normalizeBaseUrl } from './endpoint.ts';
 
 const apiKey = z.string().trim().min(1).max(1024).regex(/^[\x21-\x7e]+$/, 'API 密钥含有空格或中文等无效字符，请重新复制');
 const fields = {
@@ -17,11 +17,14 @@ const fields = {
   location: z.enum(MODEL_LOCATIONS),
   protocol: z.enum(MODEL_PROTOCOLS),
   baseUrl: z.string().trim().min(1, '请填写接口地址').max(500).transform(normalizeBaseUrl),
-  modelName: z.string().trim().min(1, '请填写模型名称').max(200),
+  modelName: z.string().trim().min(1, '请选择或填写模型').max(200),
+  reasoningEffort: z.enum(REASONING_EFFORTS).nullable().default(null),
 };
 const createBody = z.strictObject({ ...fields, apiKey: apiKey.optional() });
 /** apiKey：不传表示保留原密钥，null 表示清除 */
 const updateBody = z.strictObject({ ...fields, apiKey: apiKey.nullable().optional() });
+/** 获取模型列表：填了新密钥就用新的，没填则用 id 对应模型已保存的密钥 */
+const listBody = z.strictObject({ location: fields.location, protocol: fields.protocol, baseUrl: fields.baseUrl, apiKey: apiKey.optional(), id: z.string().max(64).optional() });
 const idParam = z.object({ id: z.string().max(64) });
 
 const toDto = (m: ModelConfig): ModelConfigDto => ({
@@ -31,11 +34,15 @@ const toDto = (m: ModelConfig): ModelConfigDto => ({
   protocol: m.protocol,
   baseUrl: m.baseUrl,
   modelName: m.modelName,
+  reasoningEffort: m.reasoningEffort as ReasoningEffort | null,
   hasApiKey: m.apiKeyEnc !== null,
   isEnabled: m.isEnabled,
   lastTest: m.lastTestAt ? { ok: !!m.lastTestOk, message: m.lastTestMessage ?? '', at: m.lastTestAt.toISOString() } : null,
   updatedAt: m.updatedAt.toISOString(),
 });
+
+const sameServer = (a: string, b: string) => new URL(a).origin === new URL(b).origin;
+const KEY_MOVED = '接口地址换了服务器，为防止密钥被发到别处，请重新填写 API 密钥';
 
 /** 密钥只能在加密连接下提交，防止在局域网内被抓包 */
 function assertEncrypted(req: FastifyRequest) {
@@ -76,14 +83,27 @@ export async function modelRoutes(app: FastifyInstance) {
     return reply.code(201).send({ model: toDto(model) });
   });
 
+  app.post('/api/admin/models/available', async (req) => {
+    const { apiKey: key, id, ...target } = listBody.parse(req.body);
+    if (key) assertEncrypted(req);
+    await assertEndpoint(target.baseUrl, target.location);
+    const saved = !key && id ? await find(id) : null;
+    // 已保存的密钥只发往它原来的服务器，规则与修改配置时一致
+    if (saved?.apiKeyEnc && !sameServer(target.baseUrl, saved.baseUrl)) throw badRequest(KEY_MOVED);
+    try {
+      return { models: await listModels(target, key ?? (saved ? openKey(saved) : '')) };
+    } catch (e) {
+      throw e instanceof EndpointError ? badRequest(e.message) : e;
+    }
+  });
+
   app.put('/api/admin/models/:id', async (req) => {
     const { id } = idParam.parse(req.params);
     const { apiKey: key, ...body } = updateBody.parse(req.body);
     if (key) assertEncrypted(req);
     const current = await find(id);
     // 换了服务器地址就不能沿用旧密钥，否则改个地址再点测试即可把密钥发到别处
-    if (key === undefined && current.apiKeyEnc && new URL(body.baseUrl).origin !== new URL(current.baseUrl).origin)
-      throw badRequest('接口地址换了服务器，为防止密钥被发到别处，请重新填写 API 密钥');
+    if (key === undefined && current.apiKeyEnc && !sameServer(body.baseUrl, current.baseUrl)) throw badRequest(KEY_MOVED);
     await assertEndpoint(body.baseUrl, body.location);
     await assertNameFree(body.name, id);
     // 以读取时的地址为条件更新，避免两人同时修改时旧密钥与新地址错配

@@ -36,7 +36,7 @@ export function normalizeBaseUrl(input: string): string {
   const url = new URL(input);
   if (!['http:', 'https:'].includes(url.protocol)) throw badRequest('接口地址需以 http:// 或 https:// 开头');
   if (url.username || url.password || url.search || url.hash) throw badRequest('接口地址里不要包含账号、密钥或参数，密钥请填在「API 密钥」中');
-  const path = url.pathname.replace(/\/+$/, '').replace(/\/(chat\/completions|v1\/messages)$/, '');
+  const path = url.pathname.replace(/\/+$/, '').replace(/\/(chat\/completions|responses|models|v1\/messages)$/, '');
   return url.origin + path;
 }
 
@@ -56,10 +56,10 @@ export async function assertEndpoint(baseUrl: string, location: ModelLocation) {
 export class EndpointError extends Error {}
 
 /**
- * 向模型接口发 JSON 请求。连接建立时再次核对实际 IP（保存之后域名可能被改指向别处）；
+ * 向模型接口发 JSON 请求，不带 body 时为 GET。连接建立时再次核对实际 IP（保存之后域名可能被改指向别处）；
  * 不跟随重定向，避免密钥被转发到其他站点。
  */
-export function postJson(target: string, location: ModelLocation, headers: Record<string, string>, body: unknown, timeoutMs: number) {
+export function requestJson(target: string, location: ModelLocation, headers: Record<string, string>, body: unknown, timeoutMs: number) {
   const url = new URL(target);
   const host = bareHost(url);
   return new Promise<{ status: number; json: unknown }>((resolve, reject) => {
@@ -80,14 +80,14 @@ export function postJson(target: string, location: ModelLocation, headers: Recor
         (e) => cb(e, '', 0),
       );
     };
-    const payload = JSON.stringify(body);
+    const payload = body === undefined ? null : JSON.stringify(body);
     const req = (url.protocol === 'https:' ? https : http).request(
       url,
       {
-        method: 'POST',
+        method: payload === null ? 'GET' : 'POST',
         lookup,
         signal: AbortSignal.timeout(timeoutMs),
-        headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload), ...headers },
+        headers: { ...(payload !== null && { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) }), ...headers },
       },
       (res) => {
         const chunks: Buffer[] = [];
@@ -108,6 +108,6 @@ export function postJson(target: string, location: ModelLocation, headers: Recor
       },
     );
     req.on('error', reject);
-    req.end(payload);
+    req.end(payload ?? undefined);
   });
 }

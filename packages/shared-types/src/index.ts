@@ -141,12 +141,23 @@ export interface RunDto {
   finishedAt: string | null;
 }
 
+/** model：服务器调用「模型配置」里的模型；desktop：用户自己电脑上的桌面版 AI；simulated：尚未接入 */
+export type EngineKind = 'model' | 'desktop' | 'simulated';
+
+/** 设计师可选的服务器模型 */
+export interface ServerModelDto {
+  id: string;
+  name: string;
+  location: ModelLocation;
+}
+
 export interface EngineDto {
   key: string;
   displayName: string;
   category: 'local_llm' | 'cloud_llm' | 'external_agent' | 'site_media';
   isCloud: boolean;
   isEnabled: boolean;
+  kind: EngineKind;
 }
 
 export interface BridgeDeviceDto {
@@ -180,6 +191,48 @@ export type ModelLocation = (typeof MODEL_LOCATIONS)[number];
 export const MODEL_PROTOCOLS = ['openai', 'anthropic', 'gemini'] as const;
 export type ModelProtocol = (typeof MODEL_PROTOCOLS)[number];
 
+/** 思考级别，从浅到深。空值表示跟随模型默认 */
+export const REASONING_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
+
+/** 从服务商获取到的一个可用模型。efforts 为 null 表示不清楚支持哪些思考级别 */
+export interface ModelOption {
+  id: string;
+  name: string | null;
+  efforts: ReasoningEffort[] | null;
+}
+
+/**
+ * 各模型支持的思考级别，取自服务商文档（2026-12）。Claude 和 DeepSeek 的模型列表接口会直接返回，以接口为准；
+ * OpenAI 和 Gemini 不返回，只能查这张表。新模型在这里补一行，没登记的只能跟随模型默认。
+ */
+const EFFORT_TABLE: Record<ModelProtocol, readonly (readonly [RegExp, string])[]> = {
+  openai: [
+    [/^gpt-(6-(sol|luna)|6\.1-terra|5\.6(-(sol|terra|luna))?)$/, 'none low medium high xhigh max'],
+    [/^gpt-(6(\.[23])?-astra|6\.[12]-sol)$/, 'low medium high xhigh max'],
+    [/^gpt-5\.(5|4(-mini)?|2)$/, 'none low medium high xhigh'],
+    [/^(deepseek-(flash|v4-pro)|kimi-k3\.1-pro(-highspeed)?)$/, 'low high max'],
+  ],
+  anthropic: [
+    [/^claude-((fable|mythos|opus|sonnet)-5(-\d)?|haiku-5-5|opus-4-[78])$/, 'low medium high xhigh max'],
+    [/^claude-(opus|sonnet)-4-6$/, 'low medium high max'],
+    [/^claude-opus-4-5$/, 'low medium high'],
+  ],
+  gemini: [
+    [/^gemini-(4-carbon|3\.8-flash|3\.1-pro-preview)$/, 'low medium high'],
+    [/^gemini-4-(neon|hydrogen)$/, 'low medium high xhigh'],
+    [/^gemini-helium$/, 'minimal low medium high xhigh'],
+    [/^gemini-(3\.6-flash|3\.5-flash-lite|3\.1-flash-lite|3-flash-preview)$/, 'minimal low medium high'],
+    [/^gemini-3-pro-preview$/, 'low high'],
+  ],
+};
+export function knownEfforts(protocol: ModelProtocol, modelName: string): ReasoningEffort[] | null {
+  // 带日期的快照（gpt-5.5-2026-04-23、claude-opus-4-5-20251101）与本体一致
+  const id = modelName.trim().replace(/^models\//, '').replace(/-(\d{4}-\d{2}-\d{2}|\d{8})$/, '');
+  const hit = EFFORT_TABLE[protocol].find(([re]) => re.test(id));
+  return hit ? (hit[1].split(' ') as ReasoningEffort[]) : null;
+}
+
 /** 仅管理员可见。只说明是否存有密钥，任何情况下都不含密钥内容 */
 export interface ModelConfigDto {
   id: string;
@@ -188,6 +241,7 @@ export interface ModelConfigDto {
   protocol: ModelProtocol;
   baseUrl: string;
   modelName: string;
+  reasoningEffort: ReasoningEffort | null;
   hasApiKey: boolean;
   isEnabled: boolean;
   lastTest: { ok: boolean; message: string; at: string } | null;

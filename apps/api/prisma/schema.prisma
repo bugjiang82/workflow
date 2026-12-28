@@ -181,6 +181,7 @@ model ModelConfig {
   protocol        ModelProtocol
   baseUrl         String
   modelName       String
+  reasoningEffort String? // 思考级别，取值见 shared-types 的 REASONING_EFFORTS，空表示跟随模型默认
   apiKeyEnc       String?
   isEnabled       Boolean       @default(true)
   lastTestAt      DateTime?

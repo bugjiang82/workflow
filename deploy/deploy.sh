@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 在 Ubuntu 服务器上部署或更新 ArchFlow。可重复执行，不会覆盖已有的 .env 与数据。
+# 在 Ubuntu 服务器上部署或更新六维工作流平台。可重复执行，不会覆盖已有的 .env 与数据。
 #   内网首次部署：./deploy/deploy.sh
 #   公网首次部署：./deploy/deploy.sh --public <公网IP或域名>
 set -euo pipefail
@@ -38,7 +38,7 @@ if [ ! -f deploy/certs/server.key ]; then
   IP=$(conf PUBLIC_HOST); IP=${IP:-$(hostname -I | awk '{print $1}')}
   [[ $IP =~ ^[0-9.]+$ ]] && SAN="IP:${IP}" || SAN="DNS:${IP}"
   (umask 077; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 825 \
-    -subj "/CN=ArchFlow Studio" -addext "subjectAltName=${SAN},DNS:$(hostname)" \
+    -utf8 -subj "/CN=六维工作流平台" -addext "subjectAltName=${SAN},DNS:$(hostname)" \
     -keyout deploy/certs/server.key -out deploy/certs/server.crt 2>/dev/null)
   echo "已生成自签名 HTTPS 证书（${IP}）"
 fi
