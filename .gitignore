@@ -1,0 +1,16 @@
+node_modules
+.next
+dist
+storage
+.env
+*.tsbuildinfo
+__pycache__
+.venv
+apps/api/src/generated
+apps/web/next-env.d.ts
+backups
+deploy/certs
+*.rdb
+.env.local
+CLAUDE.local.md
+.claude/settings.local.json

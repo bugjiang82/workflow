@@ -1,0 +1,81 @@
+name: archflow
+
+x-build-args: &build-args
+  BASE_REGISTRY: ${BASE_REGISTRY:-public.ecr.aws/docker/library}
+  NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+  PYPI_INDEX: ${PYPI_INDEX:-https://pypi.org/simple}
+
+x-common: &common
+  restart: unless-stopped
+  logging: { driver: json-file, options: { max-size: 10m, max-file: '3' } }
+
+services:
+  postgres:
+    <<: *common
+    image: ${BASE_REGISTRY:-public.ecr.aws/docker/library}/postgres:16-alpine
+    environment:
+      POSTGRES_USER: archflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请先运行 deploy/deploy.sh 生成 .env}
+      POSTGRES_DB: archflow
+    volumes: ['pgdata:/var/lib/postgresql/data']
+    healthcheck: { test: ['CMD-SHELL', 'pg_isready -U archflow'], interval: 5s, timeout: 3s, retries: 20 }
+
+  redis:
+    <<: *common
+    image: ${BASE_REGISTRY:-public.ecr.aws/docker/library}/redis:7-alpine
+    command: ['redis-server', '--appendonly', 'yes', '--maxmemory-policy', 'noeviction']
+    volumes: ['redisdata:/data']
+    healthcheck: { test: ['CMD', 'redis-cli', 'ping'], interval: 5s, timeout: 3s, retries: 20 }
+
+  worker-py:
+    <<: *common
+    build: { context: apps/worker-py, args: *build-args }
+    healthcheck:
+      test: ['CMD', 'python', '-c', "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 4s
+      retries: 6
+
+  api:
+    <<: *common
+    build: { context: ., dockerfile: apps/api/Dockerfile, args: *build-args }
+    environment:
+      DATABASE_URL: postgresql://archflow:${POSTGRES_PASSWORD}@postgres:5432/archflow
+      REDIS_URL: redis://redis:6379
+      WORKER_PY_URL: http://worker-py:8000
+      STORAGE_DIR: /data/storage
+      JWT_SECRET: ${JWT_SECRET:?}
+      MODEL_KEY_SECRET: ${MODEL_KEY_SECRET:?请运行 deploy/deploy.sh 补全 .env}
+      HTTPS_PORT: ${HTTPS_PORT:-443}
+      SEED_PASSWORD: ${SEED_PASSWORD:-}
+      SEED_DEMO_USERS: ${SEED_DEMO_USERS:-true}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      REGISTRATION_OPEN: ${REGISTRATION_OPEN:-true}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-500}
+    volumes: ['./storage:/data/storage']
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  web:
+    <<: *common
+    build: { context: ., dockerfile: apps/web/Dockerfile, args: *build-args }
+
+  nginx:
+    <<: *common
+    image: ${BASE_REGISTRY:-public.ecr.aws/docker/library}/nginx:1.28-alpine
+    ports: ['${HTTP_PORT:-80}:80', '${HTTPS_PORT:-443}:443']
+    volumes: ['./deploy/nginx/${SITE_MODE:-intranet}.conf:/etc/nginx/conf.d/default.conf:ro', './deploy/nginx/site.conf:/etc/nginx/archflow-site.conf:ro', './deploy/certs:/etc/nginx/certs:ro']
+    depends_on:
+      api: { condition: service_healthy }
+      web: { condition: service_started }
+
+volumes:
+  pgdata:
+  redisdata:

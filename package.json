@@ -1,0 +1,26 @@
+{
+  "name": "archflow-studio",
+  "private": true,
+  "version": "0.1.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "generate": "npm run generate -w @archflow/api",
+    "dev:api": "npm run dev -w @archflow/api",
+    "dev:web": "npm run dev -w @archflow/web",
+    "build": "npm run build -w @archflow/api && npm run build -w @archflow/web",
+    "typecheck": "npm run typecheck -w @archflow/api && npm run typecheck -w @archflow/web",
+    "test": "npm run test -w @archflow/api",
+    "dev:setup": "npm run dev:setup -w @archflow/api"
+  },
+  "overrides": {
+    "postcss": "^8.5.23",
+    "semver": "^7.8.6"
+  }
+}

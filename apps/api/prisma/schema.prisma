@@ -1,0 +1,207 @@
+// 以 ARCHFLOW_DEV_SPEC.md 第 5 节为准。相对规格书的增量（只加不改）：
+//   Task.securityLocked        复刻自涉密项目的任务不可降级，防止借 Fork 绕过涉密锁
+//   Artifact.deletedAt         产物同样走软删除（规格红线 4）
+//   ModelConfig               管理员维护的模型列表，密钥加密存放
+//   TaskRun @@unique(版本号)    并发触发时保证版本号不重复
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  admin
+  designer
+}
+
+enum ShareMode {
+  private
+  team_view
+  team_edit
+}
+
+enum MemberPermission {
+  viewer
+  editor
+}
+
+enum SecurityLevel {
+  standard
+  internal_only
+}
+
+enum WorkflowStage {
+  brief
+  cad_layout
+  su_model
+  render_image
+  ppt_report
+  video_gen
+}
+
+enum RunStatus {
+  queued
+  running
+  waiting_bridge
+  waiting_media
+  succeeded
+  failed
+  cancelled
+}
+
+enum ModelLocation {
+  local
+  cloud
+}
+
+enum ModelProtocol {
+  openai
+  anthropic
+  gemini
+}
+
+model User {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  displayName  String
+  email        String?  @unique
+  passwordHash String
+  role         UserRole @default(designer)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  ownedTasks  Task[]           @relation("TaskOwner")
+  permissions TaskPermission[]
+  runs        TaskRun[]
+  bridges     BridgeDevice[]
+}
+
+model Task {
+  id             String        @id @default(cuid())
+  title          String
+  description    String?
+  ownerId        String
+  owner          User          @relation("TaskOwner", fields: [ownerId], references: [id])
+  shareMode      ShareMode     @default(private)
+  securityLevel  SecurityLevel @default(standard)
+  securityLocked Boolean       @default(false)
+  currentStage   WorkflowStage @default(brief)
+  forkedFromId   String?
+  briefSummary   Json?
+  deletedAt      DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  permissions TaskPermission[]
+  runs        TaskRun[]
+  artifacts   Artifact[]
+
+  @@index([ownerId, deletedAt])
+  @@index([shareMode, deletedAt])
+}
+
+model TaskPermission {
+  id        String           @id @default(cuid())
+  taskId    String
+  userId    String
+  role      MemberPermission @default(viewer)
+  createdAt DateTime         @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, userId])
+  @@index([userId])
+}
+
+model TaskRun {
+  id            String        @id @default(cuid())
+  taskId        String
+  stage         WorkflowStage
+  version       Int
+  triggeredById String
+  engineId      String
+  status        RunStatus     @default(queued)
+  inputParams   Json
+  outputSummary Json?
+  logs          Json?
+  errorMessage  String?
+  isFinalized   Boolean       @default(false)
+  externalJobId String?
+  createdAt     DateTime      @default(now())
+  finishedAt    DateTime?
+
+  task        Task       @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  triggeredBy User       @relation(fields: [triggeredById], references: [id])
+  artifacts   Artifact[]
+
+  @@unique([taskId, stage, version])
+}
+
+model Artifact {
+  id          String        @id @default(cuid())
+  taskId      String
+  runId       String?
+  stage       WorkflowStage
+  kind        String
+  fileName    String
+  storagePath String
+  mimeType    String
+  sizeBytes   BigInt
+  metadata    Json?
+  isSelected  Boolean       @default(false)
+  deletedAt   DateTime?
+  createdAt   DateTime      @default(now())
+
+  task Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  run  TaskRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
+
+  @@index([taskId, stage])
+}
+
+model EngineConfig {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  displayName String
+  category    String
+  isCloud     Boolean  @default(false)
+  isEnabled   Boolean  @default(true)
+  configJson  Json
+  updatedAt   DateTime @updatedAt
+}
+
+/// apiKeyEnc 为 AES-256-GCM 密文，主密钥在服务器 .env 的 MODEL_KEY_SECRET，不入库
+model ModelConfig {
+  id              String        @id @default(cuid())
+  name            String        @unique
+  location        ModelLocation
+  protocol        ModelProtocol
+  baseUrl         String
+  modelName       String
+  apiKeyEnc       String?
+  isEnabled       Boolean       @default(true)
+  lastTestAt      DateTime?
+  lastTestOk      Boolean?
+  lastTestMessage String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+}
+
+model BridgeDevice {
+  id            String   @id @default(cuid())
+  userId        String
+  deviceName    String
+  platform      String
+  suVersion     String?
+  suConnected   Boolean  @default(false)
+  cadVersion    String?
+  cadConnected  Boolean  @default(false)
+  lastHeartbeat DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, deviceName])
+}

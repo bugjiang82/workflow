@@ -1,0 +1,41 @@
+{
+  "name": "@archflow/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "node scripts/generate.mjs",
+    "dev": "tsx watch --env-file=.env.development src/server.ts",
+    "build": "tsup",
+    "start": "node dist/server.js",
+    "migrate": "node dist/migrate.js",
+    "seed": "node dist/seed.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "dev:setup": "tsx --env-file=.env.development src/migrate.ts && tsx --env-file=.env.development src/seed.ts"
+  },
+  "dependencies": {
+    "@archflow/shared-types": "^0.1.0",
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/multipart": "^10.1.10",
+    "@fastify/rate-limit": "^11.3.1",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "bullmq": "^5.81.6",
+    "fastify": "^5.12.10",
+    "ioredis": "^5.11.1",
+    "jose": "^6.3.1",
+    "pg": "^8.23.1",
+    "sharp": "^0.35.6",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
+    "prisma": "^7.10.1",
+    "tsup": "^8.5.1",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
+  }
+}

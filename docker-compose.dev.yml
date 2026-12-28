@@ -1,0 +1,20 @@
+# 本机开发用的数据库与队列，只监听 127.0.0.1：
+#   docker compose -f docker-compose.dev.yml up -d
+name: archflow-dev
+
+services:
+  postgres:
+    image: public.ecr.aws/docker/library/postgres:16-alpine
+    environment: { POSTGRES_USER: archflow, POSTGRES_PASSWORD: archflow, POSTGRES_DB: archflow }
+    ports: ['127.0.0.1:5432:5432']
+    volumes: ['pgdata:/var/lib/postgresql/data']
+    configs: [{ source: testdb, target: /docker-entrypoint-initdb.d/testdb.sql }]
+  redis:
+    image: public.ecr.aws/docker/library/redis:7-alpine
+    ports: ['127.0.0.1:6379:6379']
+
+configs:
+  testdb: { content: 'CREATE DATABASE archflow_test;' }
+
+volumes:
+  pgdata:

@@ -1,0 +1,82 @@
+# ArchFlow Studio
+
+建筑/室内设计团队的 AI 工作流平台：一个项目依次走完基础资料、CAD 平面、SU 建模、效果图、PPT、视频六个阶段。
+使用者是设计师，不懂代码。**界面文案、提交说明和对用户的回复都用中文，说人话。**
+
+- 产品规格：`docs/ARCHFLOW_DEV_SPEC.md`（架构红线、权限矩阵、接口契约、里程碑）。改动前先查对应章节
+- 相对规格的增量和部署说明：`README.md`
+- 服务器地址等私有信息：@CLAUDE.local.md（不入库，没有这个文件属正常）
+
+## 当前进度
+
+| 状态 | 内容 |
+| --- | --- |
+| 已完成 | M1：账号、任务、权限、分享、复刻、回收站、文件、版本、涉密守卫、六个阶段页面 |
+| 已完成 | 模型配置（加密保存密钥、连接测试）、账号管理、公网部署模式、界面重设计 |
+| **模拟** | 点「运行」会真实排队、建版本、推送过程，但 `modules/engines/simulated.ts` 不调用任何模型。界面标有「模拟执行」 |
+| 未开始 | M2 真实引擎与本机小助手，M3 生图 / PPT / 视频，M4 反推建模与自动备份 |
+
+## 已定的方向：任务分三条路
+
+1. **轻任务**（摘要、文案、脚本）：服务器直接调用「模型配置」里的模型。底层请求已写好：`modules/models/client.ts` 的 `complete()`
+2. **重任务**（CAD、建模、PPT）：在设计师自己的电脑上，用本人账号的桌面版 AI 处理，成果自动传回。不在服务器上跑 CLI，也不做多账号轮换
+3. **涉密项目**：只走内网本地模型。桌面版 AI 也会把资料发到云端，所以同样按云端拦截
+
+### 下一步：本机处理的最小流程（先做 CAD 阶段）
+
+1. 网页点「在本机处理」：建新版本，状态 `waiting_bridge`（枚举已存在），不进 BullMQ 队列
+2. 本机小助手（`apps/local-bridge`，目前只有说明）领取任务，把资料下载到本机文件夹
+3. 打开桌面版并填好要求，**由设计师手动点发送**（已与用户确认可接受）。Codex 可用 `codex://new?prompt=…&path=…`；链接只填充、不自动发送
+4. 小助手以本地 MCP 工具形式接入桌面版，提供「读取任务」「提交成果」；成果按 `runId` 上传，版本置为完成
+5. 后端需要：设备令牌与绑定、领取与超时退回、取消、提交时校验文件类型和权限（上传接口已支持 `runId`）
+
+待用户确认：先接 Codex 还是 Claude 桌面版（建议 Codex）。
+第 3 阶段建模要复用上级目录 `D:\SU` 的 CAD2SU 与 `su_extension/`，只增量补 `export_scenes`，**不要重写**。
+
+## 不可破坏的规则
+
+- **所有任务相关接口必须经过 `requireTask()`**（`modules/tasks/access.ts`）。前端只按后端返回的 `can` 显示或隐藏，不自行判断权限
+- **只有创建者能删除**任务和文件，管理员也不行；删除一律软删除，保留 30 天
+- **涉密守卫**在 `modules/engines/router.ts`：`isCloud` 写死在代码里，不读数据库；创建版本和真正执行前各查一次。新增任何引擎都要正确标注
+- 复刻涉密项目得到的副本锁定为涉密（`securityLocked`），不能降级
+- 文件只能经 `/api/artifacts/:id/download|preview` 鉴权后输出，禁止暴露 `storage/`
+- **API 密钥**：不返回给前端、不写日志、不带入错误信息；只能在 HTTPS 下提交；换服务器地址必须重填
+- 运行总是产生新版本，从不覆盖历史
+- `.env`、证书、密钥、服务器地址和账号密码都不能提交进仓库
+
+## 开发
+
+需要 Node 22 以上和 Docker Desktop（只用来跑数据库）。
+
+```bash
+npm ci --ignore-scripts                          # 必须带 --ignore-scripts，否则 prisma 会去下载连不上的引擎
+npm run generate                                 # 改过 schema.prisma 后也要重新执行
+docker compose -f docker-compose.dev.yml up -d
+npm run dev:setup                                # 建表并创建账号 admin / zhang / li / wang，密码见 apps/api/.env.development
+npm run dev:api                                  # 终端 1
+npm run dev:web                                  # 终端 2，打开 http://localhost:3000
+```
+
+提交前运行 `npm run typecheck` 和 `npm test`。测试会清空 `archflow_test` 库；设置 `TEST_LAN_IP=<本机内网 IP>` 才会执行 5 项连接测试。改了界面要在浏览器里实际看一遍，含 390px 手机宽度。
+
+- **改数据库**：同时改 `schema.prisma` 和新增 `prisma/migrations/000N_名称/migration.sql`（手写 SQL）。已执行过的迁移不能改，执行器会校验哈希并报错
+- **前后端类型**只放在 `packages/shared-types`
+- **界面**：颜色、圆角、阴影用 `app/globals.css` 里的令牌，组件用 `components/ui.tsx`，不用浏览器原生下拉框。只用一种强调色 `brand`
+
+## 部署
+
+只在开发电脑上改代码，提交后再部署，**不要直接改服务器上的文件**。
+
+```bash
+./deploy/push.sh <ssh 目标> <服务器目录>          # Windows 用 Git Bash；会先备份数据库，保留 .env、上传文件和证书
+```
+
+首次部署用服务器上的 `deploy/deploy.sh`，公网加 `--public <IP或域名>`。部署前先征得用户同意，部署后检查 `/api/health` 和页面。
+
+## 踩过的坑
+
+- 新版 Chrome 的 `scrollIntoView()` 返回 Promise，不能写成 `useEffect(() => el.scrollIntoView())`，切页会崩溃
+- Nginx 正则 `location` 按先后顺序匹配，`public.conf` 里的登录限流必须写在 `include archflow-site.conf` 之前
+- `BlockList` 加入 `::ffff:0:0/96` 会命中所有 IPv4，映射地址要单独判断（`modules/models/endpoint.ts`）
+- 内网服务器连不上 Docker Hub、OpenAI、Google，镜像走 `public.ecr.aws`，npm / PyPI 走国内镜像（在 `.env` 配置）
+- 公网服务器内存只有 1.6G，`deploy.sh` 会自动逐个构建，不要改成并行
