@@ -1,9 +1,11 @@
-import { REASONING_EFFORTS, knownEfforts, type ModelOption } from '@archflow/shared-types';
+import { REASONING_EFFORTS, knownEfforts, type ModelChoice, type ModelOption, type ReasoningEffort } from '@archflow/shared-types';
 import type { ModelConfig } from '../../generated/prisma/client.ts';
 import { open } from '../../lib/secret-box.ts';
 import { EndpointError, requestJson } from './endpoint.ts';
 
-type Config = Pick<ModelConfig, 'id' | 'location' | 'protocol' | 'baseUrl' | 'modelName' | 'reasoningEffort' | 'apiKeyEnc'>;
+type Connection = Pick<ModelConfig, 'id' | 'location' | 'protocol' | 'baseUrl' | 'apiKeyEnc' | 'models'>;
+/** 一次调用：用哪个接口、哪个模型、多高的思考级别 */
+export type ModelCall = Omit<Connection, 'models'> & { modelName: string; reasoningEffort: ReasoningEffort | null };
 type Endpoint = Pick<ModelConfig, 'location' | 'protocol' | 'baseUrl'>;
 
 /**
@@ -11,7 +13,7 @@ type Endpoint = Pick<ModelConfig, 'location' | 'protocol' | 'baseUrl'>;
  * 上游的错误信息只用来在下面这些固定说法里挑一句。
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function explain({ status, json }: { status: number; json: any }, m: Config): string {
+function explain({ status, json }: { status: number; json: any }, m: ModelCall): string {
   const { code, param, message } = json?.error ?? {};
   if (code === 'model_not_found' || (status === 404 && /^model:/.test(text(message)))) return '模型名称不正确，或密钥没有使用这个模型的权限';
   if (status === 404 && /^Invalid URL/.test(text(message))) return `接口地址不正确，${V1_HINT}`;
@@ -98,7 +100,7 @@ function listedEfforts(row: any) {
 }
 
 /** 发一轮文本对话。M2 的引擎 Adapter 也从这里调用，密钥只在此函数内解密 */
-export async function complete(m: Config, prompt: string, timeoutMs = 60_000): Promise<string> {
+export async function complete(m: ModelCall, prompt: string, timeoutMs = 60_000): Promise<string> {
   const [root, headers] = connect(m, openKey(m));
   const effort = m.reasoningEffort;
   const messages = [{ role: 'user', content: prompt }];
@@ -122,12 +124,22 @@ export async function complete(m: Config, prompt: string, timeoutMs = 60_000): P
   return m.protocol === 'openai' ? text(j.choices[0]?.message?.content) : parts.map((p: { text?: unknown }) => text(p?.text)).join('');
 }
 
-export async function testModel(m: Config): Promise<{ ok: boolean; message: string }> {
+/** 该接口开放的模型。思考级别没存的按对照表补，对照表更新后旧配置也能用上 */
+export const choicesOf = (m: Pick<ModelConfig, 'protocol' | 'models'>): ModelChoice[] =>
+  (m.models as unknown as ModelChoice[]).map(({ id, efforts }) => ({ id, efforts: efforts ?? knownEfforts(m.protocol, id) }));
+
+/** 逐个测试开放的模型，最多同时 4 个 */
+export async function testModel(m: Connection): Promise<{ ok: boolean; message: string }> {
   const started = Date.now();
-  try {
-    await complete(m, '这是一次连接测试，请只回复：OK');
-    return { ok: true, message: `连接正常，用时 ${((Date.now() - started) / 1000).toFixed(1)} 秒` };
-  } catch (e) {
-    return { ok: false, message: e instanceof EndpointError ? e.message : '测试失败' };
-  }
+  const names = choicesOf(m).map((c) => c.id);
+  const failed: string[] = [];
+  const queue = [...names];
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let modelName = queue.shift(); modelName; modelName = queue.shift())
+      await complete({ ...m, modelName, reasoningEffort: null }, '这是一次连接测试，请只回复：OK')
+        .catch((e) => void failed.push(`${names.length > 1 ? `${modelName}：` : ''}${e instanceof EndpointError ? e.message : '测试失败'}`));
+  }));
+  const seconds = ((Date.now() - started) / 1000).toFixed(1);
+  if (!failed.length) return { ok: true, message: `${names.length > 1 ? `${names.length} 个模型都` : ''}连接正常，用时 ${seconds} 秒` };
+  return { ok: false, message: failed.length > 1 ? `${names.length} 个模型中有 ${failed.length} 个没通过。${failed[0]}` : failed[0]! };
 }

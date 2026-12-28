@@ -144,11 +144,15 @@ export interface RunDto {
 /** model：服务器调用「模型配置」里的模型；desktop：用户自己电脑上的桌面版 AI；simulated：尚未接入 */
 export type EngineKind = 'model' | 'desktop' | 'simulated';
 
-/** 设计师可选的服务器模型 */
+/** 已接入的桌面版 AI，以及它能处理的阶段 */
+export const DESKTOP_ENGINES: Record<string, readonly WorkflowStage[]> = { codex: ['su_model'] };
+
+/** 设计师可选的服务器模型，按接口分组 */
 export interface ServerModelDto {
   id: string;
   name: string;
   location: ModelLocation;
+  models: ModelChoice[];
 }
 
 export interface EngineDto {
@@ -164,6 +168,7 @@ export interface BridgeDeviceDto {
   id: string;
   deviceName: string;
   online: boolean;
+  codexReady: boolean;
   suConnected: boolean;
   suVersion: string | null;
   cadConnected: boolean;
@@ -195,11 +200,14 @@ export type ModelProtocol = (typeof MODEL_PROTOCOLS)[number];
 export const REASONING_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 
-/** 从服务商获取到的一个可用模型。efforts 为 null 表示不清楚支持哪些思考级别 */
-export interface ModelOption {
+/** 管理员开放的一个模型。efforts 为 null 表示不清楚支持哪些思考级别，只能跟随模型默认 */
+export interface ModelChoice {
   id: string;
-  name: string | null;
   efforts: ReasoningEffort[] | null;
+}
+/** 从服务商获取到的一个可用模型 */
+export interface ModelOption extends ModelChoice {
+  name: string | null;
 }
 
 /**
@@ -240,30 +248,27 @@ export interface ModelConfigDto {
   location: ModelLocation;
   protocol: ModelProtocol;
   baseUrl: string;
-  modelName: string;
-  reasoningEffort: ReasoningEffort | null;
+  /** 开放给团队选用的模型 */
+  models: ModelChoice[];
   hasApiKey: boolean;
   isEnabled: boolean;
   lastTest: { ok: boolean; message: string; at: string } | null;
   updatedAt: string;
 }
 
-/** 本机小助手协议（规格 8.1），M2 接入 */
-export interface BridgeHeartbeat {
-  type: 'heartbeat';
-  deviceName: string;
-  capabilities: {
-    sketchup: { connected: boolean; version?: string; ruby?: string };
-    autocad: { connected: boolean; version?: string };
-  };
+/** 小助手领取到的任务。小助手用 Go 编写，字段改动时同步修改 apps/local-bridge/api.go */
+export interface BridgeTask {
+  runId: string;
+  version: number;
+  engineId: string;
+  title: string;
+  description: string | null;
+  prompt: string;
+  params: Record<string, unknown>;
+  /** 「基础资料库」阶段最近的文字结果 */
+  brief: string;
+  files: { id: string; fileName: string; stage: WorkflowStage; sizeBytes: number }[];
 }
-export type BridgeCommandName =
-  | 'su.apply_manifest'
-  | 'su.eval_ruby'
-  | 'su.export_scenes'
-  | 'su.save_snapshot'
-  | 'cad.convert_t3'
-  | 'cad.insert_layout';
 
 export interface ApiErrorBody {
   error: string;

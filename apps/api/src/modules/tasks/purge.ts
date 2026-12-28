@@ -1,6 +1,6 @@
 import { rm } from 'node:fs/promises';
 import { Queue, Worker } from 'bullmq';
-import { THUMB_WIDTHS, TRASH_RETENTION_DAYS } from '@archflow/shared-types';
+import { DESKTOP_ENGINES, THUMB_WIDTHS, TRASH_RETENTION_DAYS } from '@archflow/shared-types';
 import { db } from '../../lib/db.ts';
 import { createRedis } from '../../lib/redis.ts';
 import { removeTaskDir, resolveStorage, thumbPath } from '../../lib/storage.ts';
@@ -24,6 +24,15 @@ export async function purgeExpired(now = new Date()) {
   return { tasks, files };
 }
 
+/** 在用户自己电脑上执行的版本，超过一天没有完成就结束，避免一直占着「执行中」 */
+export async function expireDesktopRuns(now = new Date()) {
+  const { count } = await db.taskRun.updateMany({
+    where: { engineId: { in: Object.keys(DESKTOP_ENGINES) }, status: { in: ['waiting_bridge', 'running'] }, createdAt: { lt: new Date(now.getTime() - 86_400_000) } },
+    data: { status: 'failed', errorMessage: '超过 24 小时没有完成，已自动结束', finishedAt: now },
+  });
+  return count;
+}
+
 export async function startPurgeJob(log: (msg: string) => void) {
   const name = 'archflow-maintenance';
   const queue = new Queue(name, { connection: createRedis() });
@@ -32,6 +41,7 @@ export async function startPurgeJob(log: (msg: string) => void) {
     name,
     async () => {
       const r = await purgeExpired();
+      await expireDesktopRuns();
       if (r.tasks || r.files) log(`回收站清理：${r.tasks} 个任务，${r.files} 个文件`);
     },
     { connection: createRedis() },

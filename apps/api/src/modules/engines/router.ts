@@ -1,8 +1,8 @@
 import { STAGE_ENGINES, type EngineEvent, type EngineKind, type SecurityLevel, type WorkflowStage } from '@archflow/shared-types';
 import { db, type Tx } from '../../lib/db.ts';
 import { badRequest, conflict, forbidden } from '../../lib/errors.ts';
-import { DESKTOP_PENDING, DesktopAdapter } from './desktop.ts';
-import { ModelAdapter, pickModel } from './model.ts';
+import { DesktopAdapter, assertDesktopReady } from './desktop.ts';
+import { ModelAdapter, pickModel, type ModelPick } from './model.ts';
 import { SimulatedAdapter } from './simulated.ts';
 import type { EngineAdapter, EngineExecuteInput } from './types.ts';
 
@@ -39,17 +39,17 @@ export async function assertEngineUsable(
   engineKey: string,
   stage: WorkflowStage,
   client: Tx | typeof db = db,
-  modelId?: string,
+  model?: ModelPick,
 ) {
   if (!adapters.has(engineKey)) throw badRequest('未知的引擎');
   assertSecurity(securityLevel, engineKey);
   if (!STAGE_ENGINES[stage].includes(engineKey)) throw badRequest('该引擎不适用于当前阶段');
   const config = await client.engineConfig.findUnique({ where: { key: engineKey } });
   if (!config?.isEnabled) throw conflict('该引擎已被管理员停用');
-  if (engineKind(engineKey) === 'desktop') throw conflict(DESKTOP_PENDING);
-  if (modelId) {
+  if (engineKind(engineKey) === 'desktop') assertDesktopReady(engineKey, stage);
+  if (model) {
     if (engineKind(engineKey) !== 'model') throw badRequest('该引擎不能指定模型');
-    await pickModel(modelId, isCloudEngine(engineKey), client);
+    await pickModel(model, isCloudEngine(engineKey), client);
   }
 }
 

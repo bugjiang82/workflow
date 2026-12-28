@@ -1,12 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { WORKFLOW_STAGES } from '@archflow/shared-types';
+import { REASONING_EFFORTS, WORKFLOW_STAGES } from '@archflow/shared-types';
 import { Prisma } from '../../generated/prisma/client.ts';
 import { db } from '../../lib/db.ts';
-import { badRequest, notFound } from '../../lib/errors.ts';
+import { badRequest, conflict, notFound } from '../../lib/errors.ts';
 import { subscribe } from '../../lib/redis.ts';
 import { authenticate, verifyToken, COOKIE, toCurrentUser } from '../auth/session.ts';
-import { assertEngineUsable } from '../engines/router.ts';
+import { assertEngineUsable, engineKind } from '../engines/router.ts';
 import { requireTask } from '../tasks/access.ts';
 import { toRunDto } from '../tasks/dto.ts';
 import { publishRun, runQueue } from './queue.ts';
@@ -15,8 +15,8 @@ const idParam = z.object({ id: z.string().max(64) });
 const stage = z.enum(WORKFLOW_STAGES);
 const createBody = z.strictObject({
   engineId: z.string().max(40),
-  /** 在服务器上执行时，用户从「模型配置」里选的模型 */
-  modelId: z.string().max(64).optional(),
+  /** 在服务器上执行时，用户选的模型和思考级别 */
+  model: z.strictObject({ modelId: z.string().max(64), modelName: z.string().max(200), reasoningEffort: z.enum(REASONING_EFFORTS).nullable().default(null) }).optional(),
   prompt: z.string().trim().max(8000).default(''),
   params: z.record(z.string().max(60), z.unknown()).default({}),
   source: z.enum(['page', 'copilot']).default('page'),
@@ -43,11 +43,14 @@ export async function runRoutes(app: FastifyInstance) {
     const { id: taskId, stage: st } = idParam.extend({ stage }).parse(req.params);
     const body = createBody.parse(req.body);
     await requireTask(req.user, taskId, 'edit');
+    const desktop = engineKind(body.engineId) === 'desktop';
     const run = await db.$transaction(async (tx) => {
       // 锁住任务行：版本号连续，且涉密等级在判断与写入之间不会变化
       await tx.$queryRaw`SELECT id FROM "Task" WHERE id = ${taskId} FOR UPDATE`;
       const { task } = await requireTask(req.user, taskId, 'edit', tx);
-      await assertEngineUsable(task.securityLevel, body.engineId, st, tx, body.modelId);
+      await assertEngineUsable(task.securityLevel, body.engineId, st, tx, body.model);
+      if (desktop && !(await tx.bridgeDevice.count({ where: { userId: req.user.id, tokenHash: { not: null } } })))
+        throw conflict('还没有连接你的电脑，请先下载并运行本机小助手');
       const last = await tx.taskRun.aggregate({ where: { taskId, stage: st }, _max: { version: true } });
       const advance = WORKFLOW_STAGES.indexOf(st) > WORKFLOW_STAGES.indexOf(task.currentStage);
       await tx.task.update({ where: { id: taskId }, data: { currentStage: advance ? st : task.currentStage } });
@@ -58,14 +61,28 @@ export async function runRoutes(app: FastifyInstance) {
           version: (last._max.version ?? 0) + 1,
           triggeredById: req.user.id,
           engineId: body.engineId,
-          inputParams: { ...body.params, prompt: body.prompt, source: body.source, modelId: body.modelId ?? null } as Prisma.InputJsonValue,
+          status: desktop ? 'waiting_bridge' : 'queued',
+          inputParams: { ...body.params, prompt: body.prompt, source: body.source, modelId: null, ...body.model } as Prisma.InputJsonValue,
         },
         include: { triggeredBy: true },
       });
     });
-    await runQueue.add('run', { runId: run.id }, { jobId: run.id });
+    if (!desktop) await runQueue.add('run', { runId: run.id }, { jobId: run.id });
     await publishRun(run.id);
     return reply.code(201).send({ run: toRunDto(run) });
+  });
+
+  /** 取消在自己电脑上执行的版本。小助手在下次同步时得知，已上传的文件保留 */
+  app.post('/api/runs/:id/cancel', async (req) => {
+    const { id } = idParam.parse(req.params);
+    const run = await db.taskRun.findUnique({ where: { id } });
+    if (!run) throw notFound('版本不存在');
+    await requireTask(req.user, run.taskId, 'edit');
+    if (engineKind(run.engineId) !== 'desktop') throw badRequest('只有在自己电脑上执行的版本可以取消');
+    const { count } = await db.taskRun.updateMany({ where: { id, status: { in: ['waiting_bridge', 'running'] } }, data: { status: 'cancelled', finishedAt: new Date() } });
+    if (!count) throw conflict('这个版本已经结束');
+    await publishRun(id);
+    return { ok: true };
   });
 
   /** 设为本阶段定稿：同一阶段只保留一个 */

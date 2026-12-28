@@ -2,7 +2,7 @@
 import { BadgeCheck, Info, Play, SlidersHorizontal } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { stageMeta, type RunDto, type WorkflowStage } from '@archflow/shared-types';
+import { DESKTOP_ENGINES, stageMeta, type RunDto, type WorkflowStage } from '@archflow/shared-types';
 import { api, refreshTask, useRuns } from '@/lib/api';
 import { STATUS_LABEL, isActive, timeAgo } from '@/lib/format';
 import { EngineSelect, useEngineChoice, type EngineChoice } from './engine-select';
@@ -67,7 +67,9 @@ export function useStage(stage: WorkflowStage, defaults: Params): StageState {
 export function StageFrame({ state, runLabel, inspector, children }: { state: StageState; runLabel: string; inspector: ReactNode; children: ReactNode }) {
   const meta = stageMeta(state.stage);
   const { runs, selected, readOnly } = state;
-  const { task, panel } = useWorkbench();
+  const { task, panel, feed } = useWorkbench();
+  const onDesktop = !!selected && isActive(selected.status) && selected.engineId in DESKTOP_ENGINES;
+  const progress = (feed.findLast((f) => f.runId === selected?.id)?.event ?? selected?.logs.at(-1));
   return (
     <div className="mx-auto max-w-[76rem] px-4 py-5 sm:px-8 sm:py-6">
       <div className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-2.5">
@@ -88,9 +90,21 @@ export function StageFrame({ state, runLabel, inspector, children }: { state: St
               await refreshTask(task.id);
             }}>{selected.isFinalized ? '取消版本定稿' : '将此版本定稿'}</ActionButton>
           )}
+          {selected && !readOnly && onDesktop && (
+            <ActionButton size="sm" action={async () => {
+              await api(`/api/runs/${selected.id}/cancel`, { method: 'POST' });
+              await refreshTask(task.id);
+              toast('已取消');
+            }}>取消本机任务</ActionButton>
+          )}
           <Button size="sm" variant="primary" className="lg:hidden" onClick={() => panel.show('params')}><SlidersHorizontal size={14} />参数与运行</Button>
         </div>
       </div>
+      {selected && (selected.errorMessage || onDesktop) && (
+        <p role="status" className={cx('mb-5 rounded-sm px-4 py-3', selected.errorMessage ? 'bg-danger-soft text-danger' : 'bg-brand-soft text-ink')}>
+          {selected.errorMessage ?? (selected.status === 'waiting_bridge' ? '等待你的电脑领取任务。请确认电脑开着，右下角有六维小助手图标。' : progress?.type === 'log' ? progress.message : '你的电脑正在处理')}
+        </p>
+      )}
       <div className="space-y-8">
         {typeof selected?.outputSummary?.text === 'string' && (
           <Panel title={`v${selected.version} 的文字结果`} aside={typeof selected.outputSummary.model === 'string' && <span className="text-[13px] text-muted">由 {selected.outputSummary.model} 生成，使用前请核对</span>}>

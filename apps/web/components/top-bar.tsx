@@ -1,8 +1,9 @@
 'use client';
-import { ChevronRight, Copy, Eye, Lock, MonitorCheck, MonitorX, PanelRight, Pencil, Share2, ShieldCheck } from 'lucide-react';
+import { ChevronRight, Copy, Download, Eye, Lock, MonitorCheck, MonitorX, PanelRight, Pencil, Share2, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { api, refreshTask, useBridge, useMe } from '@/lib/api';
+import { DeviceRow, HelperDialog } from './bridge';
 import { BrandMark } from './brand';
 import { ShareDialog, useFork } from './task-actions';
 import { toast } from './toast';
@@ -11,26 +12,21 @@ import { UserMenu } from './user-menu';
 import { useWorkbench } from './workbench';
 
 function BridgeStatus() {
-  const online = useBridge().find((d) => d.online);
-  const rows = [
-    ['本机小助手', !!online, online ? online.deviceName : '未连接'],
-    ['SketchUp', !!online?.suConnected, online?.suConnected ? (online.suVersion ?? '已连接') : '未连接'],
-    ['AutoCAD', !!online?.cadConnected, online?.cadConnected ? (online.cadVersion ?? '已连接') : '未连接'],
-    ['网站生图', false, '未配置'],
-    ['网站视频', false, '未配置'],
-  ] as const;
+  const devices = useBridge();
+  const [adding, setAdding] = useState(false);
+  const online = devices.some((d) => d.online);
   return (
-    <Popover label="本机软件与接口状态" trigger={
-      <Button size="sm" variant="ghost" className={online ? 'text-ok' : 'text-muted'}>{online ? <MonitorCheck size={16} /> : <MonitorX size={16} />}<span className="max-xl:sr-only">{online ? '本机已连接' : '本机未连接'}</span></Button>
-    }>
-      <h3 className="mb-3">连接状态</h3>
-      <ul className="space-y-2.5">
-        {rows.map(([name, on, text]) => (
-          <li key={name} className="flex items-center gap-2.5"><span aria-hidden className={cx('size-2 rounded-full', on ? 'bg-ok' : 'bg-edge')} />{name}<span className={cx('ml-auto', on ? 'text-ink' : 'text-muted')}>{text}</span></li>
-        ))}
-      </ul>
-      {!online && <p className="mt-4 rounded-sm bg-canvas p-3 text-[13px] text-muted">本机小助手正在开发，安装后会自动显示为已连接。</p>}
-    </Popover>
+    <>
+      <Popover label="我的电脑" trigger={
+        <Button size="sm" variant="ghost" className={online ? 'text-ok' : 'text-muted'}>{online ? <MonitorCheck size={16} /> : <MonitorX size={16} />}<span className="max-xl:sr-only">{online ? '本机已连接' : '本机未连接'}</span></Button>
+      }>
+        <h3 className="mb-3">我的电脑</h3>
+        {devices.length ? <ul className="space-y-3">{devices.map((d) => <DeviceRow key={d.id} device={d} />)}</ul>
+          : <p className="text-[13px] text-muted">还没有连接电脑。装上小助手后，SU 建模可以交给本机的 Codex 和 SketchUp 处理。</p>}
+        <Button size="sm" className="mt-4 w-full" onClick={() => setAdding(true)}><Download size={14} />{devices.length ? '重新下载小助手' : '下载小助手'}</Button>
+      </Popover>
+      <HelperDialog open={adding} onOpenChange={setAdding} />
+    </>
   );
 }
 

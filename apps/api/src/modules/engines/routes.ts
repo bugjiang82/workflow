@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { EngineDto, ServerModelDto } from '@archflow/shared-types';
 import { db } from '../../lib/db.ts';
+import { choicesOf } from '../models/client.ts';
 import { authenticate } from '../auth/session.ts';
 import { engineKind, isCloudEngine } from './router.ts';
 
@@ -9,7 +10,7 @@ export async function engineRoutes(app: FastifyInstance) {
   app.get('/api/engines', { preHandler: authenticate }, async () => {
     const [rows, models] = await Promise.all([
       db.engineConfig.findMany({ orderBy: { key: 'asc' } }),
-      db.modelConfig.findMany({ where: { isEnabled: true }, orderBy: { createdAt: 'asc' }, select: { id: true, name: true, location: true } }),
+      db.modelConfig.findMany({ where: { isEnabled: true }, orderBy: { createdAt: 'asc' } }),
     ]);
     const engines: EngineDto[] = rows.map((e) => ({
       key: e.key,
@@ -19,6 +20,6 @@ export async function engineRoutes(app: FastifyInstance) {
       isEnabled: e.isEnabled,
       kind: engineKind(e.key),
     }));
-    return { engines, models: models satisfies ServerModelDto[] };
+    return { engines, models: models.map((m): ServerModelDto => ({ id: m.id, name: m.name, location: m.location, models: choicesOf(m) })) };
   });
 }

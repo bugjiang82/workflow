@@ -3,7 +3,7 @@ import { rm, stat } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { THUMB_WIDTHS, UPLOAD_KINDS, WORKFLOW_STAGES } from '@archflow/shared-types';
+import { THUMB_WIDTHS, UPLOAD_KINDS, WORKFLOW_STAGES, type WorkflowStage } from '@archflow/shared-types';
 import { env } from '../../env.ts';
 import type { Artifact } from '../../generated/prisma/client.ts';
 import { db } from '../../lib/db.ts';
@@ -26,7 +26,7 @@ async function findArtifact(id: string) {
 }
 
 /** 唯一的文件出口：先校验任务权限，再由后端流式返回，支持断点续传 */
-async function sendArtifact(req: FastifyRequest, reply: FastifyReply, a: Artifact, disposition: 'inline' | 'attachment') {
+export async function sendArtifact(req: FastifyRequest, reply: FastifyReply, a: Artifact, disposition: 'inline' | 'attachment') {
   reply.header('Cache-Control', 'private, no-store');
   const abs = resolveStorage(a.storagePath);
   const info = await stat(abs).catch(() => null);
@@ -55,6 +55,47 @@ async function sendArtifact(req: FastifyRequest, reply: FastifyReply, a: Artifac
   return reply.header('Content-Length', info.size).send(createReadStream(abs));
 }
 
+/** 接收上传的文件并落库。调用前须已校验编辑权限 */
+export async function receiveFiles(req: FastifyRequest, taskId: string, stage: WorkflowStage, runId?: string) {
+  if (!req.isMultipart()) throw badRequest('请以文件表单方式上传');
+  const saved: Artifact[] = [];
+  for await (const part of req.files()) {
+    const fileName = safeFileName(part.filename);
+    const kind = UPLOAD_KINDS[extOf(fileName)];
+    if (!kind) {
+      part.file.resume();
+      throw new HttpError(415, 'unsupported_type', `不支持上传「${fileName}」这种文件`);
+    }
+    const id = newId();
+    const storagePath = artifactPath(taskId, stage, id, fileName);
+    const abs = await ensureParent(storagePath);
+    try {
+      await pipeline(part.file, createWriteStream(abs, { flags: 'wx' }));
+      if (part.file.truncated)
+        throw new HttpError(413, 'too_large', `「${fileName}」超过 ${env.MAX_UPLOAD_MB}MB 上限`);
+      // 大文件上传耗时较长，落库前再校验一次权限，防止上传期间被收回
+      await requireTask(req.user, taskId, 'edit');
+      saved.push(
+        await db.artifact.create({
+          data: {
+            id, taskId, runId, stage, kind, fileName, storagePath,
+            mimeType: mimeOf(fileName),
+            sizeBytes: (await stat(abs)).size,
+            metadata: { uploadedBy: req.user.id },
+          },
+        }),
+      );
+    } catch (e) {
+      await rm(abs, { force: true });
+      throw e;
+    }
+  }
+  if (!saved.length) throw badRequest('没有收到文件');
+  await db.task.update({ where: { id: taskId }, data: { updatedAt: new Date() } });
+  await publish(taskId, { type: 'artifacts.changed', stage });
+  return saved.map(toArtifactDto);
+}
+
 export async function fileRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate);
 
@@ -75,44 +116,8 @@ export async function fileRoutes(app: FastifyInstance) {
     await requireTask(req.user, taskId, 'edit');
     if (q.runId && !(await db.taskRun.findFirst({ where: { id: q.runId, taskId, stage: q.stage } })))
       throw badRequest('指定的版本不属于该任务阶段');
-    if (!req.isMultipart()) throw badRequest('请以文件表单方式上传');
-
-    const saved: Artifact[] = [];
-    for await (const part of req.files()) {
-      const fileName = safeFileName(part.filename);
-      const kind = UPLOAD_KINDS[extOf(fileName)];
-      if (!kind) {
-        part.file.resume();
-        throw new HttpError(415, 'unsupported_type', `不支持上传「${fileName}」这种文件`);
-      }
-      const id = newId();
-      const storagePath = artifactPath(taskId, q.stage, id, fileName);
-      const abs = await ensureParent(storagePath);
-      try {
-        await pipeline(part.file, createWriteStream(abs, { flags: 'wx' }));
-        if (part.file.truncated)
-          throw new HttpError(413, 'too_large', `「${fileName}」超过 ${env.MAX_UPLOAD_MB}MB 上限`);
-        // 大文件上传耗时较长，落库前再校验一次权限，防止上传期间被收回
-        await requireTask(req.user, taskId, 'edit');
-        saved.push(
-          await db.artifact.create({
-            data: {
-              id, taskId, runId: q.runId, stage: q.stage, kind, fileName, storagePath,
-              mimeType: mimeOf(fileName),
-              sizeBytes: (await stat(abs)).size,
-              metadata: { uploadedBy: req.user.id },
-            },
-          }),
-        );
-      } catch (e) {
-        await rm(abs, { force: true });
-        throw e;
-      }
-    }
-    if (!saved.length) throw badRequest('没有收到文件');
-    await db.task.update({ where: { id: taskId }, data: { updatedAt: new Date() } });
-    await publish(taskId, { type: 'artifacts.changed', stage: q.stage });
-    return reply.code(201).send({ artifacts: saved.map(toArtifactDto) });
+    const artifacts = await receiveFiles(req, taskId, q.stage, q.runId);
+    return reply.code(201).send({ artifacts });
   });
 
   app.get('/api/artifacts/:id/download', async (req, reply) => {

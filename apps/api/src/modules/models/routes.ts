@@ -1,14 +1,14 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { MODEL_LOCATIONS, MODEL_PROTOCOLS, REASONING_EFFORTS, type ModelConfigDto, type ReasoningEffort } from '@archflow/shared-types';
+import { MODEL_LOCATIONS, MODEL_PROTOCOLS, REASONING_EFFORTS, type ModelConfigDto } from '@archflow/shared-types';
 import { env } from '../../env.ts';
-import type { ModelConfig } from '../../generated/prisma/client.ts';
+import type { ModelConfig, Prisma } from '../../generated/prisma/client.ts';
 import { db } from '../../lib/db.ts';
 import { HttpError, badRequest, conflict, notFound } from '../../lib/errors.ts';
 import { newId } from '../../lib/id.ts';
 import { seal } from '../../lib/secret-box.ts';
 import { authenticate, requireAdmin } from '../auth/session.ts';
-import { listModels, openKey, testModel } from './client.ts';
+import { choicesOf, listModels, openKey, testModel } from './client.ts';
 import { EndpointError, assertEndpoint, normalizeBaseUrl } from './endpoint.ts';
 
 const apiKey = z.string().trim().min(1).max(1024).regex(/^[\x21-\x7e]+$/, 'API 密钥含有空格或中文等无效字符，请重新复制');
@@ -17,8 +17,9 @@ const fields = {
   location: z.enum(MODEL_LOCATIONS),
   protocol: z.enum(MODEL_PROTOCOLS),
   baseUrl: z.string().trim().min(1, '请填写接口地址').max(500).transform(normalizeBaseUrl),
-  modelName: z.string().trim().min(1, '请选择或填写模型').max(200),
-  reasoningEffort: z.enum(REASONING_EFFORTS).nullable().default(null),
+  models: z.array(z.strictObject({ id: z.string().trim().min(1).max(200), efforts: z.array(z.enum(REASONING_EFFORTS)).nullable() }))
+    .min(1, '请至少选择一个模型').max(50, '一次最多开放 50 个模型')
+    .refine((l) => new Set(l.map((m) => m.id)).size === l.length, '模型重复了'),
 };
 const createBody = z.strictObject({ ...fields, apiKey: apiKey.optional() });
 /** apiKey：不传表示保留原密钥，null 表示清除 */
@@ -33,8 +34,7 @@ const toDto = (m: ModelConfig): ModelConfigDto => ({
   location: m.location,
   protocol: m.protocol,
   baseUrl: m.baseUrl,
-  modelName: m.modelName,
-  reasoningEffort: m.reasoningEffort as ReasoningEffort | null,
+  models: choicesOf(m),
   hasApiKey: m.apiKeyEnc !== null,
   isEnabled: m.isEnabled,
   lastTest: m.lastTestAt ? { ok: !!m.lastTestOk, message: m.lastTestMessage ?? '', at: m.lastTestAt.toISOString() } : null,
@@ -78,7 +78,7 @@ export async function modelRoutes(app: FastifyInstance) {
     await assertEndpoint(body.baseUrl, body.location);
     await assertNameFree(body.name);
     const id = newId();
-    const model = await db.modelConfig.create({ data: { ...body, id, apiKeyEnc: key ? seal(key, id) : null } });
+    const model = await db.modelConfig.create({ data: { ...body, models: body.models as unknown as Prisma.InputJsonValue, id, apiKeyEnc: key ? seal(key, id) : null } });
     audit(req, 'model.create', model);
     return reply.code(201).send({ model: toDto(model) });
   });
@@ -111,6 +111,7 @@ export async function modelRoutes(app: FastifyInstance) {
       where: { id, baseUrl: current.baseUrl, updatedAt: current.updatedAt },
       data: {
         ...body,
+        models: body.models as unknown as Prisma.InputJsonValue,
         ...(key === undefined ? {} : { apiKeyEnc: key === null ? null : seal(key, id) }),
         lastTestAt: null, lastTestOk: null, lastTestMessage: null,
       },

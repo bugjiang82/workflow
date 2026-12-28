@@ -19,6 +19,10 @@ const schema = z.object({
   COOKIE_SECURE: bool.default(false),
   REGISTRATION_OPEN: bool.default(true),
   MAX_UPLOAD_MB: z.coerce.number().positive().default(500),
+  /** 本机小助手安装程序，构建镜像时生成 */
+  HELPER_EXE: z.string().default('helper/LiuweiHelper.exe'),
+  /** 网站证书（只含公开部分），自签名时随小助手下发 */
+  HTTPS_CERT_FILE: z.string().optional(),
   WORKER_PY_URL: z.string().default('http://127.0.0.1:8000'),
 });
 

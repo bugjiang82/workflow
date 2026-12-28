@@ -5,13 +5,14 @@ import { knownEfforts } from '@archflow/shared-types';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/lib/db.ts';
 import { open, seal } from '../src/lib/secret-box.ts';
+import { complete } from '../src/modules/models/client.ts';
 import { addressProblem, normalizeBaseUrl } from '../src/modules/models/endpoint.ts';
 import { executeRun } from '../src/modules/runs/queue.ts';
 import { setup, type Client } from './helpers.ts';
 
 const KEY = 'sk-super-secret-value-123456';
 const HTTPS = { 'x-forwarded-proto': 'https' };
-const cloud = { name: 'DeepSeek', location: 'cloud', protocol: 'openai', baseUrl: 'https://8.8.8.8/v1', modelName: 'deepseek-chat' };
+const cloud = { name: 'DeepSeek', location: 'cloud', protocol: 'openai', baseUrl: 'https://8.8.8.8/v1', models: [{ id: 'deepseek-chat', efforts: null }] };
 
 let ctx: Awaited<ReturnType<typeof setup>>;
 let admin: Client, zhang: Client;
@@ -109,14 +110,15 @@ describe('地址规则', () => {
 });
 
 describe('思考级别', () => {
-  it('保存、修改与清除；不认识的取值被拒绝', async () => {
-    const created = (await create({ reasoningEffort: 'high' })).json().model;
-    expect(created.reasoningEffort).toBe('high');
-    const put = async (b: object) => (await admin.req('PUT', `/api/admin/models/${created.id}`, { ...cloud, ...b }, HTTPS)).json().model.reasoningEffort;
-    expect(await put({ reasoningEffort: 'max' })).toBe('max');
-    expect(await put({ reasoningEffort: null })).toBe(null);
-    expect((await create({ name: 'x', reasoningEffort: 'ultra' })).statusCode).toBe(400);
-    expect((await create({ name: 'y' })).json().model.reasoningEffort).toBe(null);
+  it('一个接口可开放多个模型；空、重复和不认识的级别被拒绝', async () => {
+    const models = [{ id: 'gpt-6.2-sol', efforts: null }, { id: 'my-model', efforts: ['low', 'high'] }, { id: 'other', efforts: null }];
+    const created = (await create({ models })).json().model;
+    // 没存级别的按对照表补上
+    expect(created.models).toEqual([{ id: 'gpt-6.2-sol', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }, models[1], models[2]]);
+    const edited = await admin.req('PUT', `/api/admin/models/${created.id}`, { ...cloud, models: [models[1]] }, HTTPS);
+    expect(edited.json().model.models).toEqual([models[1]]);
+    for (const bad of [[], [models[2], models[2]], [{ id: 'x', efforts: ['ultra'] }], [{ id: ' ', efforts: null }]])
+      expect((await create({ name: 'x', models: bad })).statusCode, JSON.stringify(bad)).toBe(400);
   });
 
   it('按型号查支持的级别，带日期的快照与本体一致，不认识的返回空', () => {
@@ -167,7 +169,7 @@ describe.skipIf(!lan)('连接测试（真实 HTTP）', () => {
     expect(seen.at(-1)).toMatchObject({ url: '/v1/messages', headers: { 'x-api-key': KEY } });
 
     reply = json(200, { candidates: [{ content: { parts: [{ text: 'OK' }] } }] });
-    expect((await test(await make({ name: 'c', protocol: 'gemini', modelName: 'gem-x' }))).result.ok).toBe(true);
+    expect((await test(await make({ name: 'c', protocol: 'gemini', models: [{ id: 'gem-x', efforts: null }] }))).result.ok).toBe(true);
     expect(seen.at(-1)).toMatchObject({ url: '/v1beta/models/gem-x:generateContent', headers: { 'x-goog-api-key': KEY } });
   });
 
@@ -198,24 +200,32 @@ describe.skipIf(!lan)('连接测试（真实 HTTP）', () => {
   });
 
   it('思考级别按各家的参数名发送，没选就不发', async () => {
+    const call = { id: 'x', location: 'cloud', baseUrl: base, apiKeyEnc: null, modelName: 'm' } as const;
     reply = json(200, { choices: [{ message: { content: 'OK' } }] });
-    await test(await make({ name: 'a', reasoningEffort: 'xhigh' }));
+    await complete({ ...call, protocol: 'openai', reasoningEffort: 'xhigh' }, '');
     expect(JSON.parse(seen.at(-1)!.body).reasoning_effort).toBe('xhigh');
-    await test(await make({ name: 'a2' }));
+    await complete({ ...call, protocol: 'openai', reasoningEffort: null }, '');
     expect(JSON.parse(seen.at(-1)!.body)).not.toHaveProperty('reasoning_effort');
-
     reply = json(200, { content: [] });
-    await test(await make({ name: 'b', protocol: 'anthropic', reasoningEffort: 'low' }));
+    await complete({ ...call, protocol: 'anthropic', reasoningEffort: 'low' }, '');
     expect(JSON.parse(seen.at(-1)!.body).output_config).toEqual({ effort: 'low' });
-
     reply = json(200, { candidates: [{ content: { parts: [] } }] });
-    await test(await make({ name: 'c', protocol: 'gemini', reasoningEffort: 'high' }));
+    await complete({ ...call, protocol: 'gemini', reasoningEffort: 'high' }, '');
     expect(JSON.parse(seen.at(-1)!.body).generationConfig).toEqual({ thinkingConfig: { thinkingLevel: 'high' } });
   });
 
+  it('测试连接会逐个测开放的模型，并指出哪个没通过', async () => {
+    const id = await make({ baseUrl: `${base}/v1`, models: ['a', 'b', 'c'].map((m) => ({ id: m, efforts: null })) });
+    reply = json(200, { choices: [{ message: { content: 'OK' } }] });
+    expect((await test(id)).result).toMatchObject({ ok: true, message: expect.stringContaining('3 个模型都连接正常') });
+    reply = (_, res) => (JSON.parse(seen.at(-1)!.body).model === 'b' ? json(404, { error: { code: 'model_not_found' } }) : json(200, { choices: [] }))(_, res);
+    const r = (await test(id)).result;
+    expect(r).toMatchObject({ ok: false, message: expect.stringContaining('b：模型名称不正确') });
+  });
+
   it('报错说明指出是地址、模型还是思考级别的问题', async () => {
-    const id = await make({ baseUrl: `${base}/v1`, reasoningEffort: 'max' });
-    const message = async (status: number, error: object) => ((reply = json(status, { error })), (await test(id)).result.message);
+    const call = { id: 'x', location: 'cloud', protocol: 'openai', baseUrl: `${base}/v1`, apiKeyEnc: null, modelName: 'm', reasoningEffort: 'max' } as const;
+    const message = (status: number, error: object) => ((reply = json(status, { error })), complete(call, '').then(() => '', (e: Error) => e.message));
     expect(await message(404, { message: 'Invalid URL (POST /v1/responses/chat/completions)' })).toContain('接口地址不正确');
     expect(await message(404, { code: 'model_not_found', message: `no access ${KEY}` })).toBe('模型名称不正确，或密钥没有使用这个模型的权限');
     expect(await message(400, { param: 'reasoning_effort' })).toContain('不支持所选的思考级别');
@@ -283,20 +293,22 @@ describe.skipIf(!lan)('连接测试（真实 HTTP）', () => {
   describe('用所选模型在服务器上执行', () => {
     const start = (taskId: string, body: object, stage = 'brief') => zhang.req('POST', `/api/tasks/${taskId}/stages/${stage}/runs`, body);
 
+    const pick = (modelId: string) => ({ modelId, modelName: 'deepseek-chat' });
+
     it('把项目资料和要求发给模型，文字结果存为版本，并带入下一版', async () => {
-      const id = await make({ name: '云端甲', baseUrl: `${base}/v1`, reasoningEffort: 'low' });
+      const id = await make({ name: '云端甲', baseUrl: `${base}/v1`, models: [{ id: 'gpt-6.2-sol', efforts: null }, { id: 'deepseek-chat', efforts: null }] });
       const t = await zhang.createTask({ title: '滨江样板间' });
       await zhang.upload(t.id, '任务书.txt', '层高 2.9 米');
       await zhang.upload(t.id, '红线图.dxf');
       reply = json(200, { choices: [{ message: { content: ' 摘要第一版 ' } }] });
-      const first = await start(t.id, { engineId: 'dsh-gemini', modelId: id, prompt: '提炼摘要' });
+      const first = await start(t.id, { engineId: 'dsh-gemini', model: { modelId: id, modelName: 'gpt-6.2-sol', reasoningEffort: 'low' }, prompt: '提炼摘要' });
       expect(first.statusCode).toBe(201);
-      expect(await zhang.waitRun(t.id, first.json().run.id)).toMatchObject({ status: 'succeeded', outputSummary: { text: '摘要第一版', model: '云端甲' } });
+      expect(await zhang.waitRun(t.id, first.json().run.id)).toMatchObject({ status: 'succeeded', outputSummary: { text: '摘要第一版', model: 'gpt-6.2-sol' } });
       const sent = JSON.parse(seen.at(-1)!.body);
-      expect(sent.reasoning_effort).toBe('low');
+      expect(sent).toMatchObject({ model: 'gpt-6.2-sol', reasoning_effort: 'low' });
       for (const part of ['滨江样板间', '层高 2.9 米', '红线图.dxf', '提炼摘要']) expect(sent.messages[0].content).toContain(part);
 
-      const next = await start(t.id, { engineId: 'dsh-gemini', modelId: id, prompt: '布局建议' }, 'cad_layout');
+      const next = await start(t.id, { engineId: 'dsh-gemini', model: pick(id), prompt: '布局建议' }, 'cad_layout');
       await zhang.waitRun(t.id, next.json().run.id);
       expect(JSON.parse(seen.at(-1)!.body).messages[0].content).toContain('摘要第一版');
     });
@@ -305,7 +317,7 @@ describe.skipIf(!lan)('连接测试（真实 HTTP）', () => {
       const id = await make({ baseUrl: `${base}/v1` });
       const t = await zhang.createTask();
       reply = json(401, { error: { message: `Incorrect API key provided: ${KEY}` } });
-      const run = await zhang.waitRun(t.id, (await start(t.id, { engineId: 'dsh-gemini', modelId: id })).json().run.id);
+      const run = await zhang.waitRun(t.id, (await start(t.id, { engineId: 'dsh-gemini', model: pick(id) })).json().run.id);
       expect(run).toMatchObject({ status: 'failed', errorMessage: expect.stringContaining('密钥无效') });
       expect(JSON.stringify(run)).not.toContain(KEY);
     });
@@ -314,15 +326,15 @@ describe.skipIf(!lan)('连接测试（真实 HTTP）', () => {
       const cloudId = await make({ name: '云', baseUrl: `${base}/v1` });
       const localId = await make({ name: '内网', location: 'local', baseUrl: `${base}/v1` });
       const t = await zhang.createTask({ securityLevel: 'internal_only' });
-      expect((await start(t.id, { engineId: 'dsh-gemini', modelId: cloudId })).statusCode).toBe(403);
-      expect((await start(t.id, { engineId: 'dsh-local', modelId: cloudId })).statusCode).toBe(403);
+      expect((await start(t.id, { engineId: 'dsh-gemini', model: pick(cloudId) })).statusCode).toBe(403);
+      expect((await start(t.id, { engineId: 'dsh-local', model: pick(cloudId) })).statusCode).toBe(403);
       reply = json(200, { choices: [{ message: { content: '好' } }] });
-      const ok = await start(t.id, { engineId: 'dsh-local', modelId: localId });
+      const ok = await start(t.id, { engineId: 'dsh-local', model: pick(localId) });
       expect((await zhang.waitRun(t.id, ok.json().run.id)).status).toBe('succeeded');
       expect(seen).toHaveLength(1);
 
       // 排队期间模型被改成云端，执行前仍会拦截
-      const run = await db.taskRun.create({ data: { taskId: t.id, stage: 'brief', version: 9, triggeredById: zhang.id, engineId: 'dsh-local', inputParams: { modelId: cloudId } } });
+      const run = await db.taskRun.create({ data: { taskId: t.id, stage: 'brief', version: 9, triggeredById: zhang.id, engineId: 'dsh-local', inputParams: pick(cloudId) } });
       await executeRun(run.id);
       expect((await zhang.waitRun(t.id, run.id)).status).toBe('failed');
       expect(seen).toHaveLength(1);
@@ -332,13 +344,16 @@ describe.skipIf(!lan)('连接测试（真实 HTTP）', () => {
       const id = await make({ name: '甲', baseUrl: `${base}/v1` });
       const t = await zhang.createTask();
       expect((await start(t.id, { engineId: 'codex' })).statusCode).toBe(409);
-      expect((await start(t.id, { engineId: 'claude-code', modelId: id })).statusCode).toBe(409);
-      expect((await start(t.id, { engineId: 'coze', modelId: id })).statusCode).toBe(400);
+      expect((await start(t.id, { engineId: 'claude-code', model: pick(id) })).statusCode).toBe(409);
+      expect((await start(t.id, { engineId: 'coze', model: pick(id) })).statusCode).toBe(400);
       const list = await zhang.get('/api/engines');
-      expect(list.json().models).toEqual([{ id, name: '甲', location: 'cloud' }]);
+      expect(list.json().models).toEqual([{ id, name: '甲', location: 'cloud', models: [{ id: 'deepseek-chat', efforts: null }] }]);
+      // 没开放的模型、不支持的级别
+      expect((await start(t.id, { engineId: 'dsh-gemini', model: { ...pick(id), modelName: 'gpt-x' } })).statusCode).toBe(409);
+      expect((await start(t.id, { engineId: 'dsh-gemini', model: { ...pick(id), reasoningEffort: 'high' } })).statusCode).toBe(400);
       expect(list.json().engines.find((e: { key: string }) => e.key === 'codex').kind).toBe('desktop');
       await admin.req('PATCH', `/api/admin/models/${id}`, { isEnabled: false });
-      expect((await start(t.id, { engineId: 'dsh-gemini', modelId: id })).statusCode).toBe(409);
+      expect((await start(t.id, { engineId: 'dsh-gemini', model: pick(id) })).statusCode).toBe(409);
       expect((await zhang.get('/api/engines')).json().models).toEqual([]);
       expect(await db.taskRun.count({ where: { taskId: t.id } })).toBe(0);
     });

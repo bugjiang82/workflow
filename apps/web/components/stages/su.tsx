@@ -3,7 +3,7 @@ import { Box } from 'lucide-react';
 import { useState } from 'react';
 import { previewUrl } from '@/lib/api';
 import { FilesSection, useStageFiles } from '../files';
-import { Panel, Stage, StageFrame, Upcoming, useStage } from '../stage-frame';
+import { Panel, Stage, StageFrame, useStage } from '../stage-frame';
 import { Empty, Segmented } from '../ui';
 import { NumberInput, PromptInput } from './inputs';
 import { Filmstrip } from './filmstrip';
@@ -30,8 +30,8 @@ export function SuStage() {
         )}
       </>
     }>
-      <Panel title="模型视角" aside={<Upcoming>刷新本机 SketchUp 视口</Upcoming>}>
-        <Stage>{view ? <img src={previewUrl(view.id)} alt={view.fileName} className="size-full object-contain" /> : <Empty icon={<Box size={22} />} title="还没有模型视角">可以先上传从 SketchUp 导出的白模图。本机小助手接入后会自动回传。</Empty>}</Stage>
+      <Panel title="模型视角">
+        <Stage>{view ? <img src={previewUrl(view.id)} alt={view.fileName} className="size-full object-contain" /> : <Empty icon={<Box size={22} />} title="还没有模型视角">执行位置选「我的电脑」，由本机 Codex 和 SketchUp 建模后自动回传；也可以自己上传白模图。</Empty>}</Stage>
         <Filmstrip items={views} activeId={view?.id} onPick={setViewId} />
       </Panel>
       <FilesSection stage="su_model" title="模型文件" hint="SKP 模型、白模图、线稿图" />

@@ -1,4 +1,4 @@
-import type { RunStatus, ShareMode } from '@archflow/shared-types';
+import type { ReasoningEffort, RunStatus, ShareMode } from '@archflow/shared-types';
 
 export const SHARE_LABEL: Record<ShareMode, string> = { private: '仅自己可见', team_view: '团队只读', team_edit: '团队可编辑' };
 /** 私有但单独授权过成员时，不能再说「仅自己可见」 */
@@ -8,6 +8,8 @@ export const STATUS_LABEL: Record<RunStatus, string> = {
   queued: '排队中', running: '执行中', waiting_bridge: '等待本机处理', waiting_media: '等待出图', succeeded: '已完成', failed: '失败', cancelled: '已取消',
 };
 export const isActive = (s: RunStatus) => ['queued', 'running', 'waiting_bridge', 'waiting_media'].includes(s);
+
+export const EFFORT_LABEL: Record<ReasoningEffort, string> = { none: '不思考', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高' };
 
 const dtf = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 const dateOnly = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' });

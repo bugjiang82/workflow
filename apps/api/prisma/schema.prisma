@@ -131,6 +131,7 @@ model TaskRun {
   errorMessage  String?
   isFinalized   Boolean       @default(false)
   externalJobId String?
+  deviceId      String? // 在用户自己的电脑上执行时，由哪台电脑领取
   createdAt     DateTime      @default(now())
   finishedAt    DateTime?
 
@@ -139,6 +140,7 @@ model TaskRun {
   artifacts   Artifact[]
 
   @@unique([taskId, stage, version])
+  @@index([status, triggeredById])
 }
 
 model Artifact {
@@ -180,8 +182,7 @@ model ModelConfig {
   location        ModelLocation
   protocol        ModelProtocol
   baseUrl         String
-  modelName       String
-  reasoningEffort String? // 思考级别，取值见 shared-types 的 REASONING_EFFORTS，空表示跟随模型默认
+  models          Json          @default("[]") // 开放给团队选用的模型，结构见 shared-types 的 ModelChoice[]
   apiKeyEnc       String?
   isEnabled       Boolean       @default(true)
   lastTestAt      DateTime?
@@ -201,6 +202,10 @@ model BridgeDevice {
   cadVersion    String?
   cadConnected  Boolean  @default(false)
   lastHeartbeat DateTime @default(now())
+  tokenHash     String?  @unique // 设备令牌的哈希，空表示未绑定
+  passwordStamp String? // 绑定时的密码指纹，改密码后令牌失效
+  appVersion    String?
+  codexReady    Boolean  @default(false)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

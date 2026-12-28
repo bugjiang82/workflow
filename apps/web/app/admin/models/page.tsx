@@ -1,8 +1,8 @@
 'use client';
 import { CircleAlert, CircleCheck, CircleDashed, Cloud, Lock, LockOpen, MoreHorizontal, Pencil, Plus, Power, RefreshCw, Server, Trash2 } from 'lucide-react';
 import Link from 'next/link';
-import { Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
-import { knownEfforts, type ModelConfigDto, type ModelLocation, type ModelOption, type ModelProtocol, type ReasoningEffort } from '@archflow/shared-types';
+import { Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { knownEfforts, type ModelChoice, type ModelConfigDto, type ModelLocation, type ModelOption, type ModelProtocol } from '@archflow/shared-types';
 import { AppShell, PageHeader } from '@/components/app-shell';
 import { toast, toastError } from '@/components/toast';
 import { ActionButton, Button, Dialog, DialogActions, Empty, Field, IconButton, Menu, RadioCards, Select, Skeleton, Tag, buttonClass, cx } from '@/components/ui';
@@ -22,8 +22,6 @@ const PROVIDERS: { key: string; label: string; protocol: ModelProtocol; url: str
   { key: 'doubao', label: '豆包（火山方舟）', protocol: 'openai', url: 'https://ark.cn-beijing.volces.com/api/v3' },
 ];
 const CUSTOM = 'custom';
-const EFFORT_LABEL: Record<ReasoningEffort, string> = { none: '不思考', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高' };
-const DEFAULT_EFFORT = 'default';
 /** 误贴了具体接口的地址（如 …/v1/responses）也能认出是哪家 */
 const providerOf = (m: ModelConfigDto) => PROVIDERS.find((p) => p.protocol === m.protocol && p.url === m.baseUrl.replace(/\/responses$/, ''))?.key ?? CUSTOM;
 const LOCATIONS = [
@@ -43,6 +41,45 @@ function useSecure(httpsPort: number | undefined) {
   return state;
 }
 
+/** 勾选要开放给团队的模型，可多选；列表里没有的可以手动添加 */
+function ModelPicker({ protocol, options, chosen, onChange, load, hint, error }: {
+  protocol: ModelProtocol; options: ModelOption[] | null; chosen: ModelChoice[]; onChange: (c: ModelChoice[]) => void; load: ReactNode; hint: string; error: string;
+}) {
+  const [query, setQuery] = useState('');
+  const known = new Set(options?.map((o) => o.id));
+  const all: ModelOption[] = [...chosen.filter((c) => !known.has(c.id)).map((c) => ({ ...c, name: null })), ...(options ?? [])];
+  const q = query.trim();
+  const shown = all.filter((o) => `${o.id} ${o.name ?? ''}`.toLowerCase().includes(q.toLowerCase()));
+  const toggle = ({ id, efforts }: ModelChoice) => onChange(chosen.some((c) => c.id === id) ? chosen.filter((c) => c.id !== id) : [...chosen, { id, efforts }]);
+  const add = () => { toggle({ id: q, efforts: knownEfforts(protocol, q) }); setQuery(''); };
+  const canAdd = !!q && !all.some((o) => o.id === q);
+  return (
+    <fieldset>
+      <div className="mb-1.5 flex min-h-8 items-center justify-between gap-2"><legend className="float-left text-[13px] font-medium text-ink">开放的模型{chosen.length > 0 && `（已选 ${chosen.length} 个）`}</legend>{load}</div>
+      <div className="overflow-hidden rounded-md border border-edge">
+        <div className="flex gap-2 border-b border-line p-2">
+          <input aria-label="搜索或输入模型名称" value={query} maxLength={200} spellCheck={false} onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (canAdd) add(); } }} placeholder="搜索，或输入列表里没有的模型名称" className="field min-h-8 py-1 text-[13px]" />
+          {canAdd && <Button size="sm" onClick={add}><Plus size={14} />添加</Button>}
+        </div>
+        <ul className="max-h-60 overflow-y-auto p-1">
+          {shown.map((o) => (
+            <li key={o.id}>
+              <label className="flex items-center gap-2.5 rounded-xs px-2 py-1.5 hover:bg-canvas">
+                <input type="checkbox" checked={chosen.some((c) => c.id === o.id)} onChange={() => toggle(o)} className="size-4 shrink-0 accent-brand" />
+                <span className="min-w-0 flex-1 truncate text-ink" title={o.id}>{o.id}</span>
+                <span className="shrink-0 text-xs text-muted">{o.efforts?.length ? `${o.efforts.length} 档思考级别` : '默认思考级别'}</span>
+              </label>
+            </li>
+          ))}
+          {!shown.length && <li className="px-2 py-4 text-center text-[13px] text-muted">{q ? '没有匹配的模型' : hint}</li>}
+        </ul>
+      </div>
+      {error && <p role="alert" className="mt-2 text-[13px] text-danger">{error}</p>}
+    </fieldset>
+  );
+}
+
 function ModelForm({ model, secure, httpsUrl, onDone }: { model: ModelConfigDto | null; secure: boolean; httpsUrl: string; onDone: () => void }) {
   const [location, setLocation] = useState<ModelLocation>(model?.location ?? 'cloud');
   const [provider, setProvider] = useState(model ? providerOf(model) : 'openai');
@@ -51,10 +88,8 @@ function ModelForm({ model, secure, httpsUrl, onDone }: { model: ModelConfigDto 
   const [key, setKey] = useState('');
   const [clearKey, setClearKey] = useState(false);
   const [options, setOptions] = useState<ModelOption[] | null>(null);
-  const [manual, setManual] = useState(!!model);
-  const [modelName, setModelName] = useState(model?.modelName ?? '');
-  const [effort, setEffort] = useState<ReasoningEffort | null>(model?.reasoningEffort ?? null);
-  const [name, setName] = useState(model?.name ?? '');
+  const [chosen, setChosen] = useState<ModelChoice[]>(model?.models ?? []);
+  const [name, setName] = useState(model?.name ?? PROVIDERS[0]!.label);
   const [listError, setListError] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -66,10 +101,6 @@ function ModelForm({ model, secure, httpsUrl, onDone }: { model: ModelConfigDto 
   const protocol = local ? 'openai' : preset?.protocol ?? customProtocol;
   const baseUrl = preset?.url ?? customUrl.trim();
   const target = { location, protocol, baseUrl };
-  const efforts = options?.find((o) => o.id === modelName)?.efforts ?? knownEfforts(protocol, modelName);
-  // 已保存的级别即使不在已知范围内也保留显示，不悄悄改掉
-  const effortChoices = effort && !efforts?.includes(effort) ? [...(efforts ?? []), effort] : efforts ?? [];
-
   /** 换了服务商、地址或密钥，之前的列表就不作数了 */
   function resetList() {
     request.current++;
@@ -80,16 +111,10 @@ function ModelForm({ model, secure, httpsUrl, onDone }: { model: ModelConfigDto 
     setLocation(l);
     setProvider(p);
     resetList();
-    setManual(false);
-    setModelName('');
-    setEffort(null);
-  }
-  function chooseModel(id: string) {
-    const next = options?.find((o) => o.id === id)?.efforts ?? knownEfforts(protocol, id);
-    if (effort && !next?.includes(effort)) setEffort(null);
-    // 显示名称没改过就跟着模型走
-    if (!name || name === modelName) setName(id.slice(0, 60));
-    setModelName(id);
+    setChosen([]);
+    // 名称没改过就跟着服务商走
+    const label = (key: string) => PROVIDERS.find((x) => x.key === key)?.label ?? '';
+    if (!name || name === label(provider)) setName(label(p));
   }
   async function loadModels() {
     const current = ++request.current;
@@ -100,9 +125,10 @@ function ModelForm({ model, secure, httpsUrl, onDone }: { model: ModelConfigDto 
         body: { ...target, ...(key.trim() ? { apiKey: key.trim() } : model?.hasApiKey && !clearKey ? { id: model.id } : {}) },
       });
       if (current !== request.current) return;
-      if (!models.length) return setListError('没有找到可用于对话的模型，可以手动填写模型名称');
+      if (!models.length) return setListError('没有找到可用于对话的模型，可以在下面手动添加');
       setOptions(models);
-      setManual(false);
+      // 列表里的思考级别更准，已勾选的一并更新
+      setChosen((c) => c.map((m) => ({ id: m.id, efforts: models.find((o) => o.id === m.id)?.efforts ?? m.efforts })));
     } catch (e) {
       if (current === request.current) setListError((e as Error).message);
     }
@@ -110,13 +136,13 @@ function ModelForm({ model, secure, httpsUrl, onDone }: { model: ModelConfigDto 
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!modelName.trim()) return setError('请选择或填写模型');
+    if (!chosen.length) return setError('请至少选择一个模型');
     setError('');
     setBusy('正在保存…');
     try {
       const { model: saved } = await api<{ model: ModelConfigDto }>(model ? `/api/admin/models/${model.id}` : '/api/admin/models', {
         method: model ? 'PUT' : 'POST',
-        body: { ...target, name, modelName, reasoningEffort: effort, ...(key.trim() ? { apiKey: key.trim() } : clearKey ? { apiKey: null } : {}) },
+        body: { ...target, name, models: chosen, ...(key.trim() ? { apiKey: key.trim() } : clearKey ? { apiKey: null } : {}) },
       });
       setBusy('已保存，正在测试连接…');
       const { result } = await testModel(saved.id).catch((err: Error) => ({ result: { ok: false, message: err.message } }));
@@ -130,7 +156,6 @@ function ModelForm({ model, secure, httpsUrl, onDone }: { model: ModelConfigDto 
   }
 
   const canLoad = !!baseUrl && (local || !!key.trim() || (!!model?.hasApiKey && !clearKey));
-  const loadButton = (label: string) => <ActionButton action={loadModels} disabled={!canLoad} icon={<RefreshCw size={15} />}>{label}</ActionButton>;
 
   return (
     <form onSubmit={submit} autoComplete="off" className="space-y-5">
@@ -142,7 +167,7 @@ function ModelForm({ model, secure, httpsUrl, onDone }: { model: ModelConfigDto 
       )}
       {!local && !preset && (
         <Field label="接口类型" hint={protocol === 'openai' ? '国内模型和中转网关大多用这种' : undefined}>
-          {(id) => <Select id={id} value={protocol} onChange={(v) => { setCustomProtocol(v as ModelProtocol); resetList(); setEffort(null); }} options={Object.entries(PROTOCOLS).map(([value, label]) => ({ value, label }))} />}
+          {(id) => <Select id={id} value={protocol} onChange={(v) => { setCustomProtocol(v as ModelProtocol); resetList(); setChosen([]); }} options={Object.entries(PROTOCOLS).map(([value, label]) => ({ value, label }))} />}
         </Field>
       )}
       {!preset && (
@@ -160,25 +185,10 @@ function ModelForm({ model, secure, httpsUrl, onDone }: { model: ModelConfigDto 
       ) : (
         <p className="rounded-sm bg-warn-soft px-3 py-2.5 text-[13px] text-warn">当前连接没有加密，不能填写 API 密钥。<a href={httpsUrl} className="font-medium underline underline-offset-4">切换到加密连接</a></p>
       )}
-      <div>
-        <Field label="模型" hint={manual ? '与服务商文档里的名称完全一致' : options ? `共 ${options.length} 个可用于对话的模型，新发布的在前` : canLoad ? '列出可以使用的模型，从中选一个' : local ? '先填好接口地址，再获取可用的模型' : '先填好 API 密钥，再获取可用的模型'}
-          aside={<button type="button" onClick={() => setManual(!manual)} className="text-[13px] text-brand underline-offset-4 hover:underline">{manual ? '从列表选择' : '手动填写'}</button>}>
-          {(id) => manual ? (
-            <div className="flex gap-2">
-              <input id={id} maxLength={200} spellCheck={false} value={modelName} onChange={(e) => chooseModel(e.target.value)} placeholder={local ? 'qwen3:32b' : '例如：gpt-6.2-sol'} className="field" />
-              {!options && loadButton('获取列表')}
-            </div>
-          ) : options ? (
-            <Select id={id} value={modelName} onChange={chooseModel} placeholder="请选择模型" options={options.map((o) => ({ value: o.id, label: o.id, note: o.name ?? undefined }))} />
-          ) : loadButton('获取可用模型')}
-        </Field>
-        {listError && <p role="alert" className="mt-2 text-[13px] text-danger">{listError}</p>}
-      </div>
-      <Field label="思考级别" hint={!modelName ? '先选择模型' : effortChoices.length ? '级别越高回答越仔细，也更慢、费用更高' : '平台不清楚这个模型支持哪些级别，将使用模型自己的默认设置'}>
-        {(id) => <Select id={id} value={effort ?? DEFAULT_EFFORT} disabled={!effortChoices.length} onChange={(v) => setEffort(v === DEFAULT_EFFORT ? null : (v as ReasoningEffort))}
-          options={[{ value: DEFAULT_EFFORT, label: '跟随模型默认' }, ...effortChoices.map((e) => ({ value: e, label: EFFORT_LABEL[e], note: e }))]} />}
-      </Field>
-      <Field label="显示名称" hint="团队在平台里看到的名字">{(id) => <input id={id} required maxLength={60} value={name} onChange={(e) => setName(e.target.value)} placeholder={local ? '例如：机房 Qwen' : '例如：DeepSeek'} className="field" />}</Field>
+      <ModelPicker protocol={protocol} options={options} chosen={chosen} onChange={setChosen} error={listError}
+        load={<ActionButton size="sm" action={loadModels} disabled={!canLoad} icon={<RefreshCw size={14} />}>{options ? '重新获取' : '获取可用模型'}</ActionButton>}
+        hint={canLoad ? '点「获取可用模型」，再勾选要开放给团队的模型，可以多选' : local ? '先填好接口地址，再获取可用的模型' : '先填好 API 密钥，再获取可用的模型'} />
+      <Field label="显示名称" hint="用来区分不同的服务商或密钥">{(id) => <input id={id} required maxLength={60} value={name} onChange={(e) => setName(e.target.value)} placeholder={local ? '例如：机房服务器' : '例如：DeepSeek'} className="field" />}</Field>
       {error && <p role="alert" className="rounded-sm bg-danger-soft px-3 py-2 text-danger">{error}</p>}
       <DialogActions>
         {busy && <span role="status" className="mr-auto text-muted">{busy}</span>}
@@ -195,7 +205,7 @@ function ModelRow({ model, onEdit, onDelete, refresh }: { model: ModelConfigDto;
       <span className="flex size-10 shrink-0 items-center justify-center rounded-sm bg-sunken text-muted">{model.location === 'local' ? <Server size={18} /> : <Cloud size={18} />}</span>
       <div className={cx('min-w-0 flex-1 basis-60', !model.isEnabled && 'opacity-55')}>
         <p className="flex items-center gap-2"><span className="truncate font-medium text-ink">{model.name}</span>{!model.isEnabled && <Tag>已停用</Tag>}</p>
-        <p className="truncate text-[13px] text-muted" title={model.baseUrl}>{model.modelName}{model.reasoningEffort && `，思考级别${EFFORT_LABEL[model.reasoningEffort]}`}，{model.baseUrl}</p>
+        <p className="truncate text-[13px] text-muted" title={model.models.map((m) => m.id).join('\n')}>{model.models.length} 个模型：{model.models.map((m) => m.id).join('、')}</p>
       </div>
       <div className="w-64 min-w-0 text-[13px] max-md:w-full">
         <p className={cx('flex items-start gap-1.5', t ? (t.ok ? 'text-ok' : 'text-danger') : 'text-muted')}>
@@ -231,7 +241,7 @@ function Models() {
 
   return (
     <div className="max-w-5xl">
-      <PageHeader title="模型配置" description="添加模型并测试连接。启用的模型会出现在各阶段和 AI 副驾驶的「服务器」选项里，供团队选用。">
+      <PageHeader title="模型配置" description="添加模型并测试连接。启用的模型会出现在各阶段和 AI 副驾驶的「服务器」选项里，供团队选用，思考级别由使用者自己选。">
         <Button variant="primary" disabled={!data} onClick={() => setEditing('new')}><Plus size={16} />添加模型</Button>
       </PageHeader>
       {!secure && (

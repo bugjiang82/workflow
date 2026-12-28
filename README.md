@@ -2,7 +2,7 @@
 
 建筑 / 室内设计团队的 AI 工作流平台。完整规格见 `docs/ARCHFLOW_DEV_SPEC.md`，开发约定与下一步计划见 `CLAUDE.md`。
 
-**当前进度：Milestone 1**（平台底座、账号权限闭环、1+6 界面）。各阶段和 AI 副驾驶可选择在「服务器」执行：调用「模型配置」里的模型，把文字结果存为新版本。「我的电脑」需等本机小助手完成；图纸、模型、图片、PPT、视频文件还不能生成。
+**当前进度：Milestone 1**（平台底座、账号权限闭环、1+6 界面）。各阶段和 AI 副驾驶可选择在「服务器」执行：调用「模型配置」里的模型，把文字结果存为新版本。「SU 建模」还可选「我的电脑」：由本机小助手交给 Codex 桌面版和 SketchUp，模型和白模图自动传回。图纸、效果图、PPT、视频文件还不能生成。
 
 ## 部署到 Ubuntu 服务器
 
@@ -32,7 +32,7 @@ grep SEED_PASSWORD .env   # admin / zhang / li / wang 的初始密码
 
 管理员登录后，在任务大厅右上角进入「模型配置」，可添加本地或云端模型并测试连接。
 
-- 添加云端模型时先选服务商（接口地址自动填好），填写密钥后点「获取可用模型」，再从列表里选模型和思考级别。服务商不提供列表时可以手动填写。
+- 添加云端模型时先选服务商（接口地址自动填好），填写密钥后点「获取可用模型」，再勾选要开放给团队的模型，可多选；列表里没有的可以手动添加。使用者运行时自己选模型和思考级别。
 - 列表会隐藏不能对话的模型（向量、语音、图像等）。OpenAI 的 pro 系列只支持 Responses 接口，平台暂未接入，也不显示。
 - API 密钥用 AES-256-GCM 加密后存入数据库，主密钥是 `.env` 的 `MODEL_KEY_SECRET`。**请单独备份这一项，不要和数据库备份放在一起**；丢失后已保存的密钥只能重新填写。
 - 任何接口都不返回密钥；上游报错原文不会显示或入库，因为其中可能回显密钥。
@@ -58,7 +58,7 @@ TEST_LAN_IP=<本机内网IP> TEST_DATABASE_URL=postgresql://archflow:archflow@12
 | `apps/api` | Fastify 后端。权限守卫在 `modules/tasks/access.ts`，涉密守卫在 `modules/engines/router.ts` |
 | `apps/web` | Next.js 前端 |
 | `apps/worker-py` | Python 计算服务（M1 仅健康检查） |
-| `apps/local-bridge` | 本机小助手（M2 开发） |
+| `apps/local-bridge` | 本机小助手（Windows，Go 编写） |
 | `packages/shared-types` | 前后端共享类型 |
 | `deploy` | Nginx 配置与部署脚本 |
 

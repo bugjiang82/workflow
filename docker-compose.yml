@@ -44,6 +44,7 @@ services:
       REDIS_URL: redis://redis:6379
       WORKER_PY_URL: http://worker-py:8000
       STORAGE_DIR: /data/storage
+      HTTPS_CERT_FILE: /certs/server.crt
       JWT_SECRET: ${JWT_SECRET:?}
       MODEL_KEY_SECRET: ${MODEL_KEY_SECRET:?请运行 deploy/deploy.sh 补全 .env}
       HTTPS_PORT: ${HTTPS_PORT:-443}
@@ -52,7 +53,7 @@ services:
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       REGISTRATION_OPEN: ${REGISTRATION_OPEN:-true}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-500}
-    volumes: ['./storage:/data/storage']
+    volumes: ['./storage:/data/storage', './deploy/certs/server.crt:/certs/server.crt:ro']
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }

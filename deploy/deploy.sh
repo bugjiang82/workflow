@@ -43,6 +43,9 @@ if [ ! -f deploy/certs/server.key ]; then
   echo "已生成自签名 HTTPS 证书（${IP}）"
 fi
 
+# 证书本身是公开的，api 容器以 uid 1000 运行，需要读取它并随本机小助手下发；私钥保持仅 root 可读
+chmod 755 deploy/certs && chmod 644 deploy/certs/server.crt
+
 mkdir -p storage
 # 容器内以 uid 1000 运行
 [ "$(stat -c %u storage)" = 1000 ] || sudo chown 1000:1000 storage

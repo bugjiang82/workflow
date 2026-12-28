@@ -17,7 +17,7 @@ export const COOKIE = 'archflow_session';
 const secret = new TextEncoder().encode(env.JWT_SECRET);
 
 /** 令牌里带上密码指纹：改密码或重置密码后，旧令牌立即失效 */
-const passwordStamp = (hash: string) => createHash('sha256').update(hash).digest('base64url').slice(0, 16);
+export const passwordStamp = (hash: string) => createHash('sha256').update(hash).digest('base64url').slice(0, 16);
 
 export const toCurrentUser = (u: User): CurrentUser => ({
   id: u.id,

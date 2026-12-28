@@ -55,6 +55,18 @@ export const useAdminUsers = (on: boolean) => useSWR<{ users: AdminUserDto[] }>(
 export const useModels = (on: boolean) =>
   useSWR<{ models: ModelConfigDto[]; httpsPort: number }>(on ? '/api/admin/models' : null, fetcher, retry);
 
+export const refreshBridge = () => mutate('/api/bridge/devices');
+
+/** 下载带有本人一次性绑定码的小助手 */
+export async function downloadHelper() {
+  const res = await fetch('/api/bridge/helper', { method: 'POST' });
+  if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => null))?.message ?? '下载失败，请稍后重试');
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement('a'), { href: url, download: 'LiuweiHelper.exe' });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
 export const refreshLists = () => mutate((k) => typeof k === 'string' && (k.startsWith('/api/tasks?') || k.startsWith('/api/trash')));
 export const refreshTask = (id: string) => mutate((k) => typeof k === 'string' && k.startsWith(`/api/tasks/${id}`));
 
