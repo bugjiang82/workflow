@@ -10,7 +10,8 @@ COPY apps/web/package.json apps/web/
 RUN npm ci --ignore-scripts -w @archflow/web -w @archflow/shared-types
 COPY packages packages
 COPY apps/web apps/web
-RUN npm run build -w @archflow/web
+# 服务器内存小，Node 默认给的堆不够做类型检查，不足部分用交换区
+RUN NODE_OPTIONS=--max-old-space-size=1100 npm run build -w @archflow/web
 
 FROM ${BASE_REGISTRY}/node:22-bookworm-slim
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000

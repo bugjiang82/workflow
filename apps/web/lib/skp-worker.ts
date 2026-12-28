@@ -1,6 +1,7 @@
 /// 在后台线程里下载并解析 SKP，整理成可以直接绘制的数据。模型不离开浏览器，服务器也不参与解析
 import { buildInstancedScene, type InstancedNode, type InstancedScene, type Page } from 'openskp';
 import { BufferAttribute, BufferGeometry, EdgesGeometry, Matrix3, Matrix4, Vector3 } from 'three';
+import { Refused, download } from './worker-download';
 
 export interface SkpMaterial { color: [number, number, number]; opacity: number; texture: number | null; tinted: boolean; doubleSided: boolean }
 /** instances 为空表示坐标已经摆放到位；否则是同一构件的多处摆放 */
@@ -30,7 +31,7 @@ const MAX_EDGES = 3_000_000;
 self.onmessage = async (e: MessageEvent<{ url: string }>) => {
   let bytes: Uint8Array;
   try {
-    bytes = await download(e.data.url);
+    bytes = await download(e.data.url, (ratio) => post({ type: 'progress', ratio }));
   } catch (err) {
     return post({ type: 'error', message: err instanceof Refused ? err.message : '模型下载中断，请检查网络后重试' });
   }
@@ -45,26 +46,6 @@ self.onmessage = async (e: MessageEvent<{ url: string }>) => {
     post({ type: 'error', message: err instanceof RangeError ? '模型太复杂，浏览器内存不够。请下载后用 SketchUp 打开' : '没能读出这个模型。请下载后用 SketchUp 打开' });
   }
 };
-
-class Refused extends Error {}
-
-async function download(url: string) {
-  const res = await fetch(url);
-  if (!res.ok || !res.body) throw new Refused((await res.json().catch(() => null))?.message ?? `模型下载失败（${res.status}）`);
-  const total = Number(res.headers.get('Content-Length'));
-  const chunks: Uint8Array[] = [];
-  const reader = res.body.getReader();
-  let size = 0;
-  for (let r = await reader.read(); !r.done; r = await reader.read()) {
-    chunks.push(r.value);
-    size += r.value.length;
-    if (total) post({ type: 'progress', ratio: size / total });
-  }
-  const bytes = new Uint8Array(size);
-  let at = 0;
-  for (const c of chunks) { bytes.set(c, at); at += c.length; }
-  return bytes;
-}
 
 function append<K, V>(map: Map<K, V[]>, key: K, value: V) {
   const list = map.get(key);

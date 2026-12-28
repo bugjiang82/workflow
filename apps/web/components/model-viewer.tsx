@@ -1,68 +1,27 @@
 'use client';
-import { Info, Layers, Maximize2, Minimize2, RotateCcw } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Info, Layers } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ArtifactDto } from '@archflow/shared-types';
-import { downloadUrl } from '@/lib/api';
 import { VIEWS, createView, missingTextures, type SkpView, type ViewName } from '@/lib/skp-view';
-import type { SkpData, SkpMessage } from '@/lib/skp-worker';
-import { Button, IconButton, Popover, Select, buttonClass, cx } from './ui';
-
-type Phase = { at: 'loading'; ratio: number } | { at: 'parsing' } | { at: 'ready'; data: SkpData } | { at: 'failed'; message: string };
+import type { SkpData } from '@/lib/skp-worker';
+import { Button, Popover, Select, cx } from './ui';
+import { Check, Toggle, ViewerShell, float, useOpenedFile } from './viewer-shell';
 
 /** 在浏览器里直接打开 SKP：下载、解析、绘制都在本机完成 */
 export default function ModelViewer({ file }: { file: ArtifactDto }) {
-  const [phase, setPhase] = useState<Phase>({ at: 'loading', ratio: 0 });
-  const [attempt, setAttempt] = useState(0);
-  const [wide, setWide] = useState(false);
-
-  useEffect(() => {
-    setPhase({ at: 'loading', ratio: 0 });
+  const opened = useOpenedFile<SkpData>(file, (url) => {
     const worker = new Worker(new URL('../lib/skp-worker.ts', import.meta.url));
-    worker.onmessage = ({ data: m }: MessageEvent<SkpMessage>) => {
-      if (m.type === 'progress') setPhase({ at: 'loading', ratio: m.ratio });
-      else if (m.type === 'parsing') setPhase({ at: 'parsing' });
-      else {
-        worker.terminate();
-        setPhase(m.type === 'done' ? { at: 'ready', data: m.data } : { at: 'failed', message: m.message });
-      }
-    };
-    worker.onerror = () => setPhase({ at: 'failed', message: '模型没能打开。请刷新页面重试，或下载后用 SketchUp 打开' });
-    worker.postMessage({ url: downloadUrl(file.id) });
-    return () => worker.terminate();
-  }, [file.id, attempt]);
-
-  useEffect(() => {
-    if (!wide) return;
-    // 先让打开着的下拉框和浮层响应 Esc
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !e.defaultPrevented && setWide(false);
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [wide]);
-
+    worker.postMessage({ url });
+    return worker;
+  }, '模型没能打开。请刷新页面重试，或下载后用 SketchUp 打开');
   return (
-    <div className={cx('bg-sunken', wide ? 'fixed inset-0 z-30' : 'relative size-full')}>
-      {phase.at === 'ready' ? <Canvas data={phase.data} name={file.fileName} wide={wide} setWide={setWide} onFail={(message) => setPhase({ at: 'failed', message })} />
-        : phase.at === 'failed' ? (
-          <div role="alert" className="flex size-full flex-col items-center justify-center gap-4 px-6 text-center">
-            <p className="max-w-sm text-ink">{phase.message}</p>
-            <div className="flex gap-2">
-              <Button onClick={() => setAttempt((n) => n + 1)}><RotateCcw size={15} />重试</Button>
-              <a href={downloadUrl(file.id)} download className={buttonClass()}>下载模型</a>
-            </div>
-          </div>
-        ) : (
-          <div role="status" className="flex size-full flex-col items-center justify-center gap-3 px-6 text-center">
-            <div className="h-1 w-48 overflow-hidden rounded-full bg-surface">
-              {phase.at === 'loading' ? <div className="h-full rounded-full bg-brand transition-[width]" style={{ width: `${phase.ratio * 100}%` }} /> : <div className="h-full w-1/3 animate-slide rounded-full bg-brand" />}
-            </div>
-            <p className="text-muted">{phase.at === 'loading' ? `正在下载模型 ${Math.round(phase.ratio * 100)}%` : '正在读取模型，通常需要十几秒'}</p>
-          </div>
-        )}
-    </div>
+    <ViewerShell file={file} noun="模型" reading="正在读取模型，通常需要十几秒" opened={opened}>
+      {(data, expand) => <Canvas data={data} name={file.fileName} expand={expand} onFail={opened.fail} />}
+    </ViewerShell>
   );
 }
 
-function Canvas({ data, name, wide, setWide, onFail }: { data: SkpData; name: string; wide: boolean; setWide: (v: boolean) => void; onFail: (message: string) => void }) {
+function Canvas({ data, name, expand, onFail }: { data: SkpData; name: string; expand: ReactNode; onFail: (message: string) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const view = useRef<SkpView | null>(null);
   const [scene, setScene] = useState(data.scenes.length ? '0' : '');
@@ -95,7 +54,6 @@ function Canvas({ data, name, wide, setWide, onFail }: { data: SkpData; name: st
   const toggle = (tag: string) => showTags((h) => { const next = new Set(h); if (!next.delete(tag)) next.add(tag); return next; });
   const missing = missingTextures(data);
   const notes = [data.incomplete && '模型里有部分内容没能读出', missing > 0 && `${missing} 张贴图的格式浏览器不支持，已用平均色代替`].filter(Boolean).join('；');
-  const float = 'rounded-md bg-surface shadow-card';
 
   return (
     <>
@@ -103,9 +61,7 @@ function Canvas({ data, name, wide, setWide, onFail }: { data: SkpData; name: st
       <div className="pointer-events-none absolute inset-x-3 top-3 flex flex-wrap items-start gap-2 *:pointer-events-auto">
         {data.scenes.length > 0 && <Select label="场景" size="sm" className="w-52 shadow-card" value={scene} placeholder="选择场景" onChange={pickScene} options={data.scenes.map((s, i) => ({ value: String(i), label: s.name || `场景 ${i + 1}` }))} />}
         <div className="ml-auto flex items-center gap-2">
-          <div role="group" aria-label="显示方式" className={cx(float, 'flex p-0.5')}>
-            {[false, true].map((w) => <Button key={String(w)} size="sm" variant="ghost" aria-pressed={white === w} className={cx('h-7 px-2.5', white === w && 'bg-brand-soft text-brand')} onClick={() => setWhite(w)}>{w ? '白模' : '材质'}</Button>)}
-          </div>
+          <Toggle label="显示方式" value={white} onChange={setWhite} items={['材质', '白模']} />
           <Popover label="图层与边线" trigger={<Button size="sm"><Layers size={14} />图层</Button>}>
             <Check label="显示边线" checked={edges} onChange={() => setEdges(!edges)} />
             {data.tags.length > 0 && (
@@ -118,7 +74,7 @@ function Canvas({ data, name, wide, setWide, onFail }: { data: SkpData; name: st
               </>
             )}
           </Popover>
-          <span className={float}><IconButton label={wide ? '退出放大' : '放大查看'} onClick={() => setWide(!wide)}>{wide ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</IconButton></span>
+          {expand}
         </div>
       </div>
       <div className="pointer-events-none absolute inset-x-3 bottom-3 flex flex-wrap items-end gap-x-4 gap-y-2">
@@ -131,7 +87,3 @@ function Canvas({ data, name, wide, setWide, onFail }: { data: SkpData; name: st
     </>
   );
 }
-
-const Check = ({ label, checked, onChange }: { label: string; checked: boolean; onChange: () => void }) => (
-  <label className="flex items-center gap-2 rounded-xs px-1 py-1 text-ink hover:bg-canvas"><input type="checkbox" checked={checked} onChange={onChange} className="size-4 shrink-0 accent-brand" /><span className="truncate">{label}</span></label>
-);

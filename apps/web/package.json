@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "predev": "node scripts/copy-cad-parser.mjs",
     "dev": "next dev -p 3000",
+    "prebuild": "node scripts/copy-cad-parser.mjs",
     "build": "next build",
     "start": "next start -p 3000",
     "typecheck": "tsc --noEmit"
@@ -12,6 +14,10 @@
     "@archflow/shared-types": "^0.1.0",
     "@fontsource-variable/hanken-grotesk": "^6.0.1",
     "@fontsource-variable/noto-sans-sc": "^6.0.0",
+    "@mlightcad/data-model": "^1.17.9",
+    "@mlightcad/libredwg-converter": "^3.17.9",
+    "@mlightcad/mtext-parser": "^1.5.8",
+    "earcut": "^3.3.0",
     "lucide-react": "^1.96.0",
     "next": "^15.5.31",
     "openskp": "^1.11.0",

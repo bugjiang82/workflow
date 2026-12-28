@@ -13,6 +13,8 @@
   --color-canvas: #f5f7f8;
   --color-sunken: #ebeef0;
   --color-surface: #fff;
+  /* 图纸预览的深色底，CAD 的黄、青、绿线在浅底上看不清 */
+  --color-board: #1c2329;
   --color-brand: #0b5c6b;
   --color-brand-deep: #074854;
   --color-brand-soft: #e4f0f2;
