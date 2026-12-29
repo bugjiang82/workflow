@@ -1,8 +1,8 @@
 # 六维工作流平台
 
-建筑 / 室内设计团队的 AI 工作流平台。完整规格见 `docs/ARCHFLOW_DEV_SPEC.md`，开发约定与下一步计划见 `CLAUDE.md`。
+建筑 / 室内设计团队的 AI 工作流平台。完整规格见 `docs/ARCHFLOW_DEV_SPEC.md`，部署说明见 `docs/DEPLOY.md`，开发约定与下一步计划见 `CLAUDE.md`。
 
-**当前进度：Milestone 1**（平台底座、账号权限闭环、1+6 界面）。各阶段和 AI 副驾驶可选择在「服务器」执行：调用「模型配置」里的模型，把文字结果存为新版本。「SU 建模」还可选「我的电脑」：由本机小助手交给 Codex 桌面版和 SketchUp，模型和白模图自动传回。图纸、效果图、PPT、视频文件还不能生成。
+**当前进度：Milestone 1**（平台底座、账号权限闭环、1+6 界面）。各阶段和 AI 副驾驶可选择在「服务器」执行：调用「模型配置」里的模型，把文字结果存为新版本。「SU 建模」还可选「我的电脑」：由本机小助手交给 Codex 桌面版和 SketchUp，模型和白模图自动传回。上传或生成的 SKP、DWG、DXF 可以直接在网页里打开查看。图纸、效果图、PPT、视频文件还不能生成。
 
 ## 部署到 Ubuntu 服务器
 
@@ -12,13 +12,11 @@ sudo apt install docker.io docker-compose-v2 docker-buildx
 grep SEED_PASSWORD .env   # admin / zhang / li / wang 的初始密码
 ```
 
-公网服务器首次部署用下面的命令，会强制 HTTPS、关闭自助注册、只创建管理员账号。同事的账号在「账号管理」中开通：
+公网服务器首次部署用下面的命令，会强制 HTTPS、关闭自助注册、只创建管理员账号：
 
 ```bash
 ./deploy/deploy.sh --public <公网IP或域名>
 ```
-
-内存低于 3G 的机器请先加交换空间，脚本会自动逐个构建。
 
 以后更新代码，在开发电脑上提交后运行（Windows 用 Git Bash）：
 
@@ -26,7 +24,7 @@ grep SEED_PASSWORD .env   # admin / zhang / li / wang 的初始密码
 ./deploy/push.sh <ssh 目标> <服务器目录>
 ```
 
-数据位置：上传文件在 `storage/`，数据库与队列在 Docker 卷 `archflow_pgdata`、`archflow_redisdata`。
+**服务器配置要求、升级注意事项、本机小助手、换证书、备份恢复和常见问题见 [部署与升级](docs/DEPLOY.md)。** 内存不足 3G 的机器必须先加交换空间。
 
 ## 模型配置与密钥
 
